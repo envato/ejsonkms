@@ -64,13 +64,14 @@ $ ejsonkms decrypt secrets.ejson
 Exporting shell variables (from [ejson2env](https://github.com/Shopify/ejson2env)):
 
 ```
-$ exports=$(ejsonkms env secrets.ejson)
-$ echo $exports
+$ ejsonkms env secrets.ejson
 export my_secret=secret123
-$ eval $exports
-$ echo my_secret
+$ eval "$(ejsonkms env secrets.ejson)"
+$ echo "$my_secret"
 secret123
 ```
+
+Keep the double quotes around the command substitution. Without them, the shell splits and expands the output before `eval` runs it, which corrupts values that contain repeated spaces or newlines.
 
 Note that only secrets under the "environment" key will be exported using the `env` command.
 
@@ -86,7 +87,7 @@ docker compose run --rm --build tests
 
 The SDK reads its region and endpoint from the standard AWS environment variables and shared config. The
 compose file sets `AWS_ENDPOINT_URL_KMS` to point it at the container; the same variable points an `ejsonkms`
-binary at any other KMS-compatible endpoint. Versions before this one used a custom `FAKE_AWSKMS_URL` variable
+binary at any other KMS-compatible endpoint. Versions before 0.4.0 used a custom `FAKE_AWSKMS_URL` variable
 for the same purpose, which is no longer read.
 
 ## pre-commit hook
