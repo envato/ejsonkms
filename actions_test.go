@@ -8,10 +8,15 @@ import (
 )
 
 func TestEnv(t *testing.T) {
-	requireLocalKMS(t)
-	Convey("Env", t, func() {
+	Convey("Env with a mocked KMS client", t, func() {
+		_, restore := setupMockKMS()
+		defer restore()
+
+		pub, privEnc := mockWrappedKeypair(t)
+		path := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"my_secret": "secret123"})
+
 		out := capturer.CaptureOutput(func() {
-			err := EnvAction("testdata/test.ejson", "us-east-1", false)
+			err := EnvAction(path, "us-east-1", false)
 			So(err, ShouldBeNil)
 		})
 

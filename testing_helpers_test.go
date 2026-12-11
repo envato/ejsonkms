@@ -2,11 +2,51 @@ package ejsonkms
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/Shopify/ejson"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 )
+
+// mockWrappedKeypair generates an ejson keypair and wraps its private key
+// the way the mock KMS does, so a file built from it decrypts while
+// setupMockKMS is active. It returns the public key and the wrapped
+// private key.
+func mockWrappedKeypair(t *testing.T) (publicKey, privateKeyEnc string) {
+	t.Helper()
+	pub, priv, err := ejson.GenerateKeypair()
+	if err != nil {
+		t.Fatalf("GenerateKeypair: %v", err)
+	}
+	return pub, base64.StdEncoding.EncodeToString([]byte(priv))
+}
+
+// writeEncryptedEjsonFile writes an EJSON file holding the given keys and
+// environment secrets to a new temporary directory, encrypts the secrets
+// under publicKey, and returns the file's path.
+func writeEncryptedEjsonFile(t *testing.T, publicKey, privateKeyEnc string, environment map[string]string) string {
+	t.Helper()
+	contents, err := json.Marshal(map[string]any{
+		"_public_key":      publicKey,
+		"_private_key_enc": privateKeyEnc,
+		"environment":      environment,
+	})
+	if err != nil {
+		t.Fatalf("marshal EJSON file: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "secrets.ejson")
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatalf("write EJSON file: %v", err)
+	}
+	if _, err := ejson.EncryptFileInPlace(path); err != nil {
+		t.Fatalf("encrypt EJSON file: %v", err)
+	}
+	return path
+}
 
 // requireLocalKMS skips the test unless AWS_ENDPOINT_URL_KMS is set, as it
 // is in the compose tests service. Without it, the real KMS client would
