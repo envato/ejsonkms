@@ -73,7 +73,8 @@ Note that only secrets under the "environment" key will be exported using the `e
 
 ## Testing
 
-The test suite runs against a local KMS container, so run it through compose:
+Tests that call KMS run against a local KMS container. A plain `go test ./...` skips them, because
+`AWS_ENDPOINT_URL_KMS` is not set, so run the full suite through compose:
 
 ```
 docker compose run --rm --build tests

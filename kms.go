@@ -15,6 +15,8 @@ type kmsAPI interface {
 	Decrypt(ctx context.Context, params *kms.DecryptInput, optFns ...func(*kms.Options)) (*kms.DecryptOutput, error)
 }
 
+// kmsClientFactory builds the KMS client every KMS call goes through. Tests
+// swap in a mock with setupMockKMS, so they run without a KMS endpoint.
 var kmsClientFactory = newKmsClient
 
 func decryptPrivateKeyWithKMS(privateKeyEnc, awsRegion string) (key string, err error) {

@@ -7,6 +7,7 @@ import (
 )
 
 func TestKeygen(t *testing.T) {
+	requireLocalKMS(t)
 	Convey("Keygen", t, func() {
 		ejsonKmsKeys, err := Keygen("bc436485-5092-42b8-92a3-0aa8b93536dc", "us-east-1")
 		Convey("should return three strings that look key-like", func() {
@@ -20,6 +21,7 @@ func TestKeygen(t *testing.T) {
 }
 
 func TestDecrypt(t *testing.T) {
+	requireLocalKMS(t)
 	Convey("Decrypt", t, func() {
 		decrypted, err := Decrypt("testdata/test.ejson", "us-east-1")
 		Convey("should return decrypted values", func() {
@@ -28,6 +30,9 @@ func TestDecrypt(t *testing.T) {
 			So(json, ShouldContainSubstring, `"my_secret": "secret123"`)
 		})
 	})
+}
+
+func TestDecryptWithoutPrivateKey(t *testing.T) {
 	Convey("Decrypt with no private key", t, func() {
 		_, err := Decrypt("testdata/test_no_private_key.ejson", "us-east-1")
 		Convey("should fail", func() {
