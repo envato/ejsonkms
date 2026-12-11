@@ -76,9 +76,13 @@ func main() {
 					Name:  "print-private-key",
 					Usage: "also print the plaintext private key to stderr; anyone with it can decrypt the file without KMS",
 				},
+				cli.BoolFlag{
+					Name:  "force",
+					Usage: "replace the -o file if it exists, deleting the secrets in it",
+				},
 			},
 			Action: func(c *cli.Context) {
-				if err := ejsonkms.KeygenAction(c.Args(), c.String("kms-key-id"), c.String("aws-region"), c.String("o"), c.Bool("print-private-key")); err != nil {
+				if err := ejsonkms.KeygenAction(c.Args(), c.String("kms-key-id"), c.String("aws-region"), c.String("o"), c.Bool("print-private-key"), c.Bool("force")); err != nil {
 					fmt.Fprintln(os.Stderr, "Key generation failed:", err)
 					os.Exit(1)
 				}

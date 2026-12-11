@@ -3,7 +3,9 @@ package ejsonkms
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"github.com/Shopify/ejson"
@@ -52,7 +54,16 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 	return err
 }
 
-func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string, printPrivateKey bool) error {
+func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string, printPrivateKey, force bool) error {
+	// Refuse an existing output file before calling KMS, so a refusal
+	// generates no key. writeKeygenOutput also refuses a file created after
+	// this check.
+	if outFile != "" && !force {
+		if _, err := os.Lstat(outFile); err == nil {
+			return existingKeygenOutputError(outFile)
+		}
+	}
+
 	ejsonKmsKeys, err := Keygen(kmsKeyID, awsRegion)
 	if err != nil {
 		return err
@@ -64,16 +75,11 @@ func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string, printPriva
 	}
 	ejsonFile = append(ejsonFile, '\n')
 
-	target := os.Stdout
-	if outFile != "" {
-		target, err = os.Create(outFile)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = target.Close() }()
+	if outFile == "" {
+		_, err = os.Stdout.Write(ejsonFile)
+	} else {
+		err = writeKeygenOutput(outFile, ejsonFile, force)
 	}
-
-	_, err = target.Write(ejsonFile)
 	if err != nil {
 		return err
 	}
@@ -83,6 +89,35 @@ func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string, printPriva
 		fmt.Fprintln(os.Stderr, "Private Key:", ejsonKmsKeys.PrivateKey)
 	}
 	return nil
+}
+
+// writeKeygenOutput writes a new EJSON file's contents to outFile and
+// returns any error from writing or closing it. Unless force is set, it
+// refuses to replace an existing file, since the new file holds only the new
+// keys and the secrets in the old one would be lost.
+func writeKeygenOutput(outFile string, contents []byte, force bool) error {
+	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	if force {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+	target, err := os.OpenFile(outFile, flags, 0o666)
+	if errors.Is(err, fs.ErrExist) {
+		return existingKeygenOutputError(outFile)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = target.Write(contents)
+	if cerr := target.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// existingKeygenOutputError returns the error for an outFile that keygen
+// will not replace.
+func existingKeygenOutputError(outFile string) error {
+	return fmt.Errorf("%s already exists; replacing it deletes the secrets in it. Pass --force to replace it anyway.", outFile)
 }
 
 func EnvAction(ejsonFilePath, awsRegion string, quiet bool) error {

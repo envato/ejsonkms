@@ -133,10 +133,10 @@ func TestKeygenAction(t *testing.T) {
 
 		// keygen runs KeygenAction and returns what it wrote to stdout and
 		// stderr, and its error.
-		keygen := func(outFile string, printPrivateKey bool) (stdout, stderr string, err error) {
+		keygen := func(outFile string, printPrivateKey, force bool) (stdout, stderr string, err error) {
 			stderr = capturer.CaptureStderr(func() {
 				stdout = capturer.CaptureStdout(func() {
-					err = KeygenAction(nil, "alias/test", "us-east-1", outFile, printPrivateKey)
+					err = KeygenAction(nil, "alias/test", "us-east-1", outFile, printPrivateKey, force)
 				})
 			})
 			return stdout, stderr, err
@@ -156,7 +156,7 @@ func TestKeygenAction(t *testing.T) {
 		}
 
 		Convey("writes only the EJSON file when given an output file", func() {
-			stdout, stderr, err := keygen(outFile, false)
+			stdout, stderr, err := keygen(outFile, false, false)
 			So(err, ShouldBeNil)
 
 			So(len(mock.encryptCalls), ShouldEqual, 1)
@@ -170,14 +170,14 @@ func TestKeygenAction(t *testing.T) {
 		})
 
 		Convey("writes only the EJSON document to stdout when no output file is given", func() {
-			stdout, stderr, err := keygen("", false)
+			stdout, stderr, err := keygen("", false, false)
 			So(err, ShouldBeNil)
 			assertKeyFile(stdout)
 			So(stderr, ShouldBeEmpty)
 		})
 
 		Convey("prints the plaintext private key to stderr, with a warning, only when asked", func() {
-			stdout, stderr, err := keygen("", true)
+			stdout, stderr, err := keygen("", true, false)
 			So(err, ShouldBeNil)
 			privateKey := string(mock.encryptCalls[0].Plaintext)
 
@@ -189,11 +189,37 @@ func TestKeygenAction(t *testing.T) {
 
 		Convey("returns a KMS failure and creates no output file", func() {
 			mock.encryptErr = errors.New("boom")
-			err := KeygenAction(nil, "alias/test", "us-east-1", outFile, false)
+			err := KeygenAction(nil, "alias/test", "us-east-1", outFile, false, false)
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "boom")
 			_, statErr := os.Stat(outFile)
 			So(os.IsNotExist(statErr), ShouldBeTrue)
+		})
+
+		Convey("with an existing output file", func() {
+			So(os.WriteFile(outFile, []byte("existing secrets\n"), 0o644), ShouldBeNil)
+
+			Convey("refuses to replace it, before calling KMS", func() {
+				stdout, _, err := keygen(outFile, false, false)
+				So(err, ShouldNotBeNil)
+				So(err.Error(), ShouldContainSubstring, outFile+" already exists")
+				So(err.Error(), ShouldContainSubstring, "--force")
+				So(len(mock.encryptCalls), ShouldEqual, 0)
+				So(stdout, ShouldBeEmpty)
+
+				contents, readErr := os.ReadFile(outFile)
+				So(readErr, ShouldBeNil)
+				So(string(contents), ShouldEqual, "existing secrets\n")
+			})
+
+			Convey("replaces it when forced", func() {
+				_, _, err := keygen(outFile, false, true)
+				So(err, ShouldBeNil)
+
+				contents, readErr := os.ReadFile(outFile)
+				So(readErr, ShouldBeNil)
+				assertKeyFile(string(contents))
+			})
 		})
 	})
 }
