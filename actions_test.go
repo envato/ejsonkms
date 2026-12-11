@@ -131,9 +131,32 @@ func TestKeygenAction(t *testing.T) {
 
 		outFile := filepath.Join(t.TempDir(), "secrets.ejson")
 
-		Convey("writes an EJSON file holding the public key and the KMS-wrapped private key", func() {
-			var err error
-			capturer.CaptureStdout(func() { err = KeygenAction(nil, "alias/test", "us-east-1", outFile) })
+		// keygen runs KeygenAction and returns what it wrote to stdout and
+		// stderr, and its error.
+		keygen := func(outFile string, printPrivateKey bool) (stdout, stderr string, err error) {
+			stderr = capturer.CaptureStderr(func() {
+				stdout = capturer.CaptureStdout(func() {
+					err = KeygenAction(nil, "alias/test", "us-east-1", outFile, printPrivateKey)
+				})
+			})
+			return stdout, stderr, err
+		}
+
+		// assertKeyFile checks that contents is an EJSON document ending in a
+		// newline, with exactly two fields: a hex public key, and the private
+		// key as the mock KMS encrypted it.
+		assertKeyFile := func(contents string) {
+			So(strings.HasSuffix(contents, "}\n"), ShouldBeTrue)
+			var file map[string]string
+			So(json.Unmarshal([]byte(contents), &file), ShouldBeNil)
+			So(len(file), ShouldEqual, 2)
+			So(hexKey.MatchString(file["_public_key"]), ShouldBeTrue)
+			wrapped := base64.StdEncoding.EncodeToString(mock.encryptCalls[0].Plaintext)
+			So(file["_private_key_enc"], ShouldEqual, wrapped)
+		}
+
+		Convey("writes only the EJSON file when given an output file", func() {
+			stdout, stderr, err := keygen(outFile, false)
 			So(err, ShouldBeNil)
 
 			So(len(mock.encryptCalls), ShouldEqual, 1)
@@ -141,25 +164,32 @@ func TestKeygenAction(t *testing.T) {
 
 			contents, err := os.ReadFile(outFile)
 			So(err, ShouldBeNil)
-			var file map[string]string
-			So(json.Unmarshal(contents, &file), ShouldBeNil)
-			So(len(file), ShouldEqual, 2)
-			So(hexKey.MatchString(file["_public_key"]), ShouldBeTrue)
-			wrapped := base64.StdEncoding.EncodeToString(mock.encryptCalls[0].Plaintext)
-			So(file["_private_key_enc"], ShouldEqual, wrapped)
+			assertKeyFile(string(contents))
+			So(stdout, ShouldBeEmpty)
+			So(stderr, ShouldBeEmpty)
 		})
 
-		Convey("writes the EJSON document to stdout when no output file is given", func() {
-			var err error
-			out := capturer.CaptureStdout(func() { err = KeygenAction(nil, "alias/test", "us-east-1", "") })
+		Convey("writes only the EJSON document to stdout when no output file is given", func() {
+			stdout, stderr, err := keygen("", false)
 			So(err, ShouldBeNil)
-			So(out, ShouldContainSubstring, `"_public_key": "`)
-			So(out, ShouldContainSubstring, `"_private_key_enc": "`)
+			assertKeyFile(stdout)
+			So(stderr, ShouldBeEmpty)
+		})
+
+		Convey("prints the plaintext private key to stderr, with a warning, only when asked", func() {
+			stdout, stderr, err := keygen("", true)
+			So(err, ShouldBeNil)
+			privateKey := string(mock.encryptCalls[0].Plaintext)
+
+			assertKeyFile(stdout)
+			So(stdout, ShouldNotContainSubstring, privateKey)
+			So(stderr, ShouldContainSubstring, "Warning: ")
+			So(stderr, ShouldContainSubstring, "Private Key: "+privateKey+"\n")
 		})
 
 		Convey("returns a KMS failure and creates no output file", func() {
 			mock.encryptErr = errors.New("boom")
-			err := KeygenAction(nil, "alias/test", "us-east-1", outFile)
+			err := KeygenAction(nil, "alias/test", "us-east-1", outFile, false)
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "boom")
 			_, statErr := os.Stat(outFile)

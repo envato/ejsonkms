@@ -52,7 +52,7 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 	return err
 }
 
-func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string) error {
+func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string, printPrivateKey bool) error {
 	ejsonKmsKeys, err := Keygen(kmsKeyID, awsRegion)
 	if err != nil {
 		return err
@@ -62,8 +62,8 @@ func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string) error {
 	if err != nil {
 		return err
 	}
+	ejsonFile = append(ejsonFile, '\n')
 
-	fmt.Println("Private Key:", ejsonKmsKeys.PrivateKey)
 	target := os.Stdout
 	if outFile != "" {
 		target, err = os.Create(outFile)
@@ -71,13 +71,16 @@ func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string) error {
 			return err
 		}
 		defer func() { _ = target.Close() }()
-	} else {
-		fmt.Println("EJSON File:")
 	}
 
 	_, err = target.Write(ejsonFile)
 	if err != nil {
 		return err
+	}
+
+	if printPrivateKey {
+		fmt.Fprintln(os.Stderr, "Warning: anyone with this plaintext private key can decrypt the file without KMS. Store it in a secrets manager; never commit, log or share it.")
+		fmt.Fprintln(os.Stderr, "Private Key:", ejsonKmsKeys.PrivateKey)
 	}
 	return nil
 }
