@@ -20,7 +20,12 @@ type EjsonKmsKeys struct {
 	PrivateKey string `json:"-"`
 }
 
-// Keygen generates keys and prepares an EJSON file with them
+// Keygen generates an EJSON keypair and encrypts its private key with the
+// KMS key kmsKeyID. It returns the public key, the encrypted private key and
+// the plaintext private key, or an error if KMS cannot encrypt the key. When
+// awsRegion is empty, the region comes from the AWS environment and shared
+// config. Marshalling the result gives a new EJSON file's key fields, without
+// the plaintext key.
 func Keygen(kmsKeyID, awsRegion string) (EjsonKmsKeys, error) {
 	var ejsonKmsKeys EjsonKmsKeys
 	pub, priv, err := ejson.GenerateKeypair()

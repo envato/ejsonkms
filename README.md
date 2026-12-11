@@ -28,13 +28,16 @@ Generating an EJSON file:
 
 ```
 $ ejsonkms keygen --aws-region us-east-1 --kms-key-id bc436485-5092-42b8-92a3-0aa8b93536dc -o secrets.ejson
-Private Key: ae5969d1fb70faab76198ee554bf91d2fffc44d027ea3d804a7c7f92876d518b
 $ cat secrets.ejson
 {
   "_public_key": "6b8280f86aff5f48773f63d60e655e2f3dd0dd7c14f5fecb5df22936e5a3be52",
   "_private_key_enc": "S2Fybjphd3M6a21zOnVzLWVhc3QtMToxMTExMjIyMjMzMzM6a2V5L2JjNDM2NDg1LTUwOTItNDJiOC05MmEzLTBhYThiOTM1MzZkYwAAAAAycRX5OBx6xGuYOPAmDJ1FombB1lFybMP42s7PGmoa24bAesPMMZtI9V0w0p0lEgLeeSvYdsPuoPROa4bwnQxJB28eC6fHgfWgY7jgDWY9uP/tgzuWL3zuIaq+9Q=="
 }
 ```
+
+Without `-o`, the EJSON file goes to stdout, so `ejsonkms keygen … > secrets.ejson` works too.
+
+keygen does not print the plaintext private key, and using the file never needs it: `decrypt` and `env` decrypt it with KMS each time. If you do need a copy outside KMS, for example as a break-glass backup, pass `--print-private-key` to also write it to stderr. Anyone holding that copy can decrypt the file without KMS, so IAM no longer controls who can read the secrets, and CloudTrail no longer records each read. Store it straight in a secrets manager, never in the repository, a ticket or chat, and don't use the flag where stderr is captured, such as in CI logs.
 
 > [!NOTE]
 > If either of the `AWS_REGION` or `AWS_DEFAULT_REGION` environment variables is set, it will be used implicitly for `--aws-region` when the flag is not provided.
