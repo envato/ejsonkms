@@ -39,7 +39,8 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 		_, err = os.Stdout.Write(decrypted)
 		return err
 	}
-	// Restrict new files without changing existing destinations' permissions.
+	// A new file is created readable only by its owner (0600); an existing
+	// file keeps its permissions.
 	target, err := os.OpenFile(outFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
