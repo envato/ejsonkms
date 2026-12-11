@@ -1,33 +1,63 @@
 package ejsonkms
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	. "github.com/smartystreets/goconvey/convey"
 )
 
+// localKMSKeyID is the key that local_kms/seed.yaml creates in the compose
+// awskms container.
+const localKMSKeyID = "bc436485-5092-42b8-92a3-0aa8b93536dc"
+
+var hexKey = regexp.MustCompile(`\A[0-9a-f]{64}\z`)
+
 func TestKeygen(t *testing.T) {
-	requireLocalKMS(t)
-	Convey("Keygen", t, func() {
-		ejsonKmsKeys, err := Keygen("bc436485-5092-42b8-92a3-0aa8b93536dc", "us-east-1")
-		Convey("should return three strings that look key-like", func() {
-			So(err, ShouldBeNil)
-			So(ejsonKmsKeys.PublicKey, ShouldNotEqual, ejsonKmsKeys.PrivateKey)
-			So(ejsonKmsKeys.PublicKey, ShouldNotContainSubstring, "00000")
-			So(ejsonKmsKeys.PrivateKey, ShouldNotContainSubstring, "00000")
-			So(ejsonKmsKeys.PrivateKeyEnc, ShouldNotContainSubstring, "00000")
+	Convey("Keygen with a mocked KMS client", t, func() {
+		mock, restore := setupMockKMS()
+		defer restore()
+
+		keys, err := Keygen("alias/test", "us-east-1")
+		So(err, ShouldBeNil)
+
+		Convey("returns a distinct hex public and private key", func() {
+			So(hexKey.MatchString(keys.PublicKey), ShouldBeTrue)
+			So(hexKey.MatchString(keys.PrivateKey), ShouldBeTrue)
+			So(keys.PublicKey, ShouldNotEqual, keys.PrivateKey)
+		})
+
+		Convey("wraps the private key with the given KMS key", func() {
+			So(len(mock.encryptCalls), ShouldEqual, 1)
+			So(*mock.encryptCalls[0].KeyId, ShouldEqual, "alias/test")
+			So(string(mock.encryptCalls[0].Plaintext), ShouldEqual, keys.PrivateKey)
+			So(keys.PrivateKeyEnc, ShouldEqual, base64.StdEncoding.EncodeToString([]byte(keys.PrivateKey)))
 		})
 	})
 }
 
 func TestDecrypt(t *testing.T) {
-	requireLocalKMS(t)
-	Convey("Decrypt", t, func() {
-		decrypted, err := Decrypt("testdata/test.ejson", "us-east-1")
+	Convey("Decrypt with a mocked KMS client", t, func() {
+		mock, restore := setupMockKMS()
+		defer restore()
+
+		pub, privEnc := mockWrappedKeypair(t)
+		path := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"my_secret": "secret123"})
+
+		decrypted, err := Decrypt(path, "us-east-1")
+
 		Convey("should return decrypted values", func() {
 			So(err, ShouldBeNil)
-			json := string(decrypted[:])
-			So(json, ShouldContainSubstring, `"my_secret": "secret123"`)
+			So(string(decrypted), ShouldContainSubstring, `"my_secret":"secret123"`)
+		})
+
+		Convey("unwraps the private key through KMS in the given region", func() {
+			So(len(mock.decryptCalls), ShouldEqual, 1)
+			So(mock.regions, ShouldResemble, []string{"us-east-1"})
 		})
 	})
 }
@@ -39,5 +69,47 @@ func TestDecryptWithoutPrivateKey(t *testing.T) {
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "missing _private_key_enc")
 		})
+	})
+}
+
+func TestKeygenEncryptDecrypt(t *testing.T) {
+	Convey("With a mocked KMS client", t, func() {
+		_, restore := setupMockKMS()
+		defer restore()
+
+		assertKeygenEncryptDecrypt(t, "alias/test")
+	})
+}
+
+func TestKeygenEncryptDecryptWithLocalKMS(t *testing.T) {
+	requireLocalKMS(t)
+	Convey("With the local KMS container", t, func() {
+		assertKeygenEncryptDecrypt(t, localKMSKeyID)
+	})
+}
+
+// assertKeygenEncryptDecrypt runs the tool's whole flow inside a Convey
+// block: it generates keys wrapped under kmsKeyID, writes a file with one
+// secret, encrypts it, and checks that Decrypt recovers the secret.
+func assertKeygenEncryptDecrypt(t *testing.T, kmsKeyID string) {
+	keys, err := Keygen(kmsKeyID, "us-east-1")
+	So(err, ShouldBeNil)
+
+	path := writeEncryptedEjsonFile(t, keys.PublicKey, keys.PrivateKeyEnc, map[string]string{"my_secret": "secret123"})
+
+	Convey("the secret is encrypted on disk", func() {
+		contents, err := os.ReadFile(path)
+		So(err, ShouldBeNil)
+		var file struct {
+			Environment map[string]string `json:"environment"`
+		}
+		So(json.Unmarshal(contents, &file), ShouldBeNil)
+		So(strings.HasPrefix(file.Environment["my_secret"], "EJ["), ShouldBeTrue)
+	})
+
+	Convey("Decrypt recovers the secret", func() {
+		decrypted, err := Decrypt(path, "us-east-1")
+		So(err, ShouldBeNil)
+		So(string(decrypted), ShouldContainSubstring, `"my_secret":"secret123"`)
 	})
 }
