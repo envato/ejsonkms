@@ -35,7 +35,7 @@ $ cat secrets.ejson
 }
 ```
 
-Without `-o`, the EJSON file goes to stdout, so `ejsonkms keygen … > secrets.ejson` works too.
+Without `-o`, the EJSON file goes to stdout, so `ejsonkms keygen … > secrets.ejson` works too. keygen refuses to replace an existing `-o` file, because the new file holds only the new keys: the secrets in it would be deleted. Pass `--force` to replace it anyway.
 
 keygen does not print the plaintext private key, and using the file never needs it: `decrypt` and `env` decrypt it with KMS each time. If you do need a copy outside KMS, for example as a break-glass backup, pass `--print-private-key` to also write it to stderr. Anyone holding that copy can decrypt the file without KMS, so IAM no longer controls who can read the secrets, and CloudTrail no longer records each read. Store it straight in a secrets manager, never in the repository, a ticket or chat, and don't use the flag where stderr is captured, such as in CI logs.
 
