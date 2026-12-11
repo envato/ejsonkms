@@ -9,11 +9,15 @@ import (
 	"github.com/Shopify/ejson"
 )
 
-// EjsonKmsKeys - keys used in an EjsonKms file
+// EjsonKmsKeys holds an EJSON keypair, with the private key both in plaintext
+// and wrapped by KMS. Marshalled to JSON, it gives the key fields of an
+// ejsonkms file: the public key and the wrapped private key, never the
+// plaintext one.
 type EjsonKmsKeys struct {
 	PublicKey     string `json:"_public_key"`
 	PrivateKeyEnc string `json:"_private_key_enc"`
-	PrivateKey    string
+	// PrivateKey is the plaintext private key.
+	PrivateKey string `json:"-"`
 }
 
 // Keygen generates keys and prepares an EJSON file with them
