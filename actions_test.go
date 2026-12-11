@@ -1,11 +1,172 @@
 package ejsonkms
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kami-zh/go-capturer"
 	. "github.com/smartystreets/goconvey/convey"
 )
+
+// readEnvironment returns the environment section of the EJSON file at path,
+// as stored on disk.
+func readEnvironment(path string) map[string]string {
+	contents, err := os.ReadFile(path)
+	So(err, ShouldBeNil)
+	var file struct {
+		Environment map[string]string `json:"environment"`
+	}
+	So(json.Unmarshal(contents, &file), ShouldBeNil)
+	return file.Environment
+}
+
+func TestEncryptAction(t *testing.T) {
+	Convey("EncryptAction", t, func() {
+		pub, privEnc := mockWrappedKeypair(t)
+		plaintextFile := func() string {
+			return writeEjsonFile(t, map[string]any{
+				"_public_key":      pub,
+				"_private_key_enc": privEnc,
+				"environment":      map[string]string{"my_secret": "secret123"},
+			})
+		}
+
+		Convey("rejects a call with no file", func() {
+			err := EncryptAction(nil)
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldEqual, "at least one file path must be given")
+		})
+
+		Convey("encrypts every file given and reports each one", func() {
+			first, second := plaintextFile(), plaintextFile()
+			var err error
+			out := capturer.CaptureStdout(func() { err = EncryptAction([]string{first, second}) })
+			So(err, ShouldBeNil)
+
+			So(strings.HasPrefix(readEnvironment(first)["my_secret"], "EJ["), ShouldBeTrue)
+			So(strings.HasPrefix(readEnvironment(second)["my_secret"], "EJ["), ShouldBeTrue)
+			So(out, ShouldContainSubstring, " bytes to "+first+".\n")
+			So(out, ShouldContainSubstring, " bytes to "+second+".\n")
+		})
+
+		Convey("returns the first error and leaves later files unencrypted", func() {
+			missing := filepath.Join(t.TempDir(), "missing.ejson")
+			later := plaintextFile()
+			var err error
+			capturer.CaptureStdout(func() { err = EncryptAction([]string{missing, later}) })
+			So(err, ShouldNotBeNil)
+
+			So(readEnvironment(later)["my_secret"], ShouldEqual, "secret123")
+		})
+	})
+}
+
+func TestDecryptAction(t *testing.T) {
+	Convey("DecryptAction with a mocked KMS client", t, func() {
+		_, restore := setupMockKMS()
+		defer restore()
+
+		pub, privEnc := mockWrappedKeypair(t)
+		path := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"my_secret": "secret123"})
+		outFile := filepath.Join(t.TempDir(), "decrypted.json")
+
+		Convey("rejects a call without exactly one file", func() {
+			So(DecryptAction(nil, "us-east-1", ""), ShouldNotBeNil)
+			So(DecryptAction([]string{path, path}, "us-east-1", ""), ShouldNotBeNil)
+		})
+
+		Convey("writes the decrypted file to stdout", func() {
+			want, err := Decrypt(path, "us-east-1")
+			So(err, ShouldBeNil)
+			out := capturer.CaptureStdout(func() { err = DecryptAction([]string{path}, "us-east-1", "") })
+			So(err, ShouldBeNil)
+			So(out, ShouldEqual, string(want))
+			So(out, ShouldContainSubstring, `"my_secret":"secret123"`)
+		})
+
+		Convey("creates a new output file readable only by its owner", func() {
+			So(DecryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+
+			contents, err := os.ReadFile(outFile)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldContainSubstring, `"my_secret":"secret123"`)
+			info, err := os.Stat(outFile)
+			So(err, ShouldBeNil)
+			So(info.Mode().Perm()&0o077, ShouldEqual, 0)
+		})
+
+		Convey("replaces an existing output file and keeps its permissions", func() {
+			So(os.WriteFile(outFile, []byte("old contents that are longer than nothing"), 0o600), ShouldBeNil)
+			So(os.Chmod(outFile, 0o640), ShouldBeNil)
+
+			So(DecryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+
+			contents, err := os.ReadFile(outFile)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldNotContainSubstring, "old contents")
+			So(string(contents), ShouldContainSubstring, `"my_secret":"secret123"`)
+			info, err := os.Stat(outFile)
+			So(err, ShouldBeNil)
+			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o640))
+		})
+
+		Convey("creates no output file when decryption fails", func() {
+			err := DecryptAction([]string{"testdata/test_no_private_key.ejson"}, "us-east-1", outFile)
+			So(err, ShouldNotBeNil)
+			_, statErr := os.Stat(outFile)
+			So(os.IsNotExist(statErr), ShouldBeTrue)
+		})
+	})
+}
+
+func TestKeygenAction(t *testing.T) {
+	Convey("KeygenAction with a mocked KMS client", t, func() {
+		mock, restore := setupMockKMS()
+		defer restore()
+
+		outFile := filepath.Join(t.TempDir(), "secrets.ejson")
+
+		Convey("writes an EJSON file holding the public key and the KMS-wrapped private key", func() {
+			var err error
+			capturer.CaptureStdout(func() { err = KeygenAction(nil, "alias/test", "us-east-1", outFile) })
+			So(err, ShouldBeNil)
+
+			So(len(mock.encryptCalls), ShouldEqual, 1)
+			So(*mock.encryptCalls[0].KeyId, ShouldEqual, "alias/test")
+
+			contents, err := os.ReadFile(outFile)
+			So(err, ShouldBeNil)
+			var file map[string]string
+			So(json.Unmarshal(contents, &file), ShouldBeNil)
+			So(len(file), ShouldEqual, 2)
+			So(hexKey.MatchString(file["_public_key"]), ShouldBeTrue)
+			wrapped := base64.StdEncoding.EncodeToString(mock.encryptCalls[0].Plaintext)
+			So(file["_private_key_enc"], ShouldEqual, wrapped)
+		})
+
+		Convey("writes the EJSON document to stdout when no output file is given", func() {
+			var err error
+			out := capturer.CaptureStdout(func() { err = KeygenAction(nil, "alias/test", "us-east-1", "") })
+			So(err, ShouldBeNil)
+			So(out, ShouldContainSubstring, `"_public_key": "`)
+			So(out, ShouldContainSubstring, `"_private_key_enc": "`)
+		})
+
+		Convey("returns a KMS failure and creates no output file", func() {
+			mock.encryptErr = errors.New("boom")
+			err := KeygenAction(nil, "alias/test", "us-east-1", outFile)
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "boom")
+			_, statErr := os.Stat(outFile)
+			So(os.IsNotExist(statErr), ShouldBeTrue)
+		})
+	})
+}
 
 func TestEnv(t *testing.T) {
 	Convey("Env with a mocked KMS client", t, func() {
@@ -15,13 +176,43 @@ func TestEnv(t *testing.T) {
 		pub, privEnc := mockWrappedKeypair(t)
 		path := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"my_secret": "secret123"})
 
-		out := capturer.CaptureOutput(func() {
-			err := EnvAction(path, "us-east-1", false)
+		Convey("should return decrypted values as shell exports", func() {
+			var err error
+			out := capturer.CaptureStdout(func() { err = EnvAction(path, "us-east-1", false) })
 			So(err, ShouldBeNil)
+			So(out, ShouldEqual, "export my_secret=secret123\n")
 		})
 
-		Convey("should return decrypted values as shell exports", func() {
-			So(out, ShouldContainSubstring, "export my_secret=secret123")
+		Convey("leaves out the export keyword when quiet", func() {
+			var err error
+			out := capturer.CaptureStdout(func() { err = EnvAction(path, "us-east-1", true) })
+			So(err, ShouldBeNil)
+			So(out, ShouldEqual, "my_secret=secret123\n")
+		})
+
+		Convey("prints nothing and succeeds when the file has no environment section", func() {
+			noEnv := writeEjsonFile(t, map[string]any{"_public_key": pub, "_private_key_enc": privEnc})
+			var err error
+			out := capturer.CaptureStdout(func() { err = EnvAction(noEnv, "us-east-1", false) })
+			So(err, ShouldBeNil)
+			So(out, ShouldBeEmpty)
+		})
+
+		Convey("prints nothing and succeeds when environment is not an object", func() {
+			notMap := writeEjsonFile(t, map[string]any{"_public_key": pub, "_private_key_enc": privEnc, "environment": 42})
+			var err error
+			out := capturer.CaptureStdout(func() { err = EnvAction(notMap, "us-east-1", false) })
+			So(err, ShouldBeNil)
+			So(out, ShouldBeEmpty)
+		})
+
+		Convey("rejects a key that is not a valid shell variable name", func() {
+			badKey := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"bad-key": "x"})
+			var err error
+			out := capturer.CaptureStdout(func() { err = EnvAction(badKey, "us-east-1", false) })
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "could not load environment from file")
+			So(out, ShouldBeEmpty)
 		})
 	})
 }

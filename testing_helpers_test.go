@@ -25,16 +25,11 @@ func mockWrappedKeypair(t *testing.T) (publicKey, privateKeyEnc string) {
 	return pub, base64.StdEncoding.EncodeToString([]byte(priv))
 }
 
-// writeEncryptedEjsonFile writes an EJSON file holding the given keys and
-// environment secrets to a new temporary directory, encrypts the secrets
-// under publicKey, and returns the file's path.
-func writeEncryptedEjsonFile(t *testing.T, publicKey, privateKeyEnc string, environment map[string]string) string {
+// writeEjsonFile writes doc as JSON, unencrypted, to a new temporary
+// directory and returns the file's path.
+func writeEjsonFile(t *testing.T, doc map[string]any) string {
 	t.Helper()
-	contents, err := json.Marshal(map[string]any{
-		"_public_key":      publicKey,
-		"_private_key_enc": privateKeyEnc,
-		"environment":      environment,
-	})
+	contents, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatalf("marshal EJSON file: %v", err)
 	}
@@ -42,6 +37,19 @@ func writeEncryptedEjsonFile(t *testing.T, publicKey, privateKeyEnc string, envi
 	if err := os.WriteFile(path, contents, 0o600); err != nil {
 		t.Fatalf("write EJSON file: %v", err)
 	}
+	return path
+}
+
+// writeEncryptedEjsonFile writes an EJSON file holding the given keys and
+// environment secrets to a new temporary directory, encrypts the secrets
+// under publicKey, and returns the file's path.
+func writeEncryptedEjsonFile(t *testing.T, publicKey, privateKeyEnc string, environment map[string]string) string {
+	t.Helper()
+	path := writeEjsonFile(t, map[string]any{
+		"_public_key":      publicKey,
+		"_private_key_enc": privateKeyEnc,
+		"environment":      environment,
+	})
 	if _, err := ejson.EncryptFileInPlace(path); err != nil {
 		t.Fatalf("encrypt EJSON file: %v", err)
 	}
