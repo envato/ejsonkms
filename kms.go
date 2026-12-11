@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -19,13 +20,29 @@ type kmsAPI interface {
 // swap in a mock with setupMockKMS, so they run without a KMS endpoint.
 var kmsClientFactory = newKmsClient
 
+// kmsTimeout is how long each KMS call may take, including any credential
+// lookup it starts. An endpoint that stops responding then fails the command
+// instead of hanging it. Tests shorten it.
+var kmsTimeout = 30 * time.Second
+
+// kmsCallError describes err from a KMS call made with ctx. When ctx's
+// deadline has passed, it says KMS did not respond in time instead of
+// repeating the SDK's error.
+func kmsCallError(ctx context.Context, action string, err error) error {
+	if ctx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("unable to %s parameter: no response from KMS within %s", action, kmsTimeout)
+	}
+	return fmt.Errorf("unable to %s parameter: %v", action, err)
+}
+
 func decryptPrivateKeyWithKMS(privateKeyEnc, awsRegion string) (key string, err error) {
 	encryptedValue, err := base64.StdEncoding.DecodeString(privateKeyEnc)
 	if err != nil {
 		return "", fmt.Errorf("unable to decode encrypted private key: %v", err)
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), kmsTimeout)
+	defer cancel()
 	kmsSvc, err := kmsClientFactory(ctx, awsRegion)
 	if err != nil {
 		return "", err
@@ -36,13 +53,14 @@ func decryptPrivateKeyWithKMS(privateKeyEnc, awsRegion string) (key string, err 
 	}
 	resp, err := kmsSvc.Decrypt(ctx, params)
 	if err != nil {
-		return "", fmt.Errorf("unable to decrypt parameter: %v", err)
+		return "", kmsCallError(ctx, "decrypt", err)
 	}
 	return string(resp.Plaintext), nil
 }
 
 func encryptPrivateKeyWithKMS(privateKey, kmsKeyID, awsRegion string) (key string, err error) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), kmsTimeout)
+	defer cancel()
 	kmsSvc, err := kmsClientFactory(ctx, awsRegion)
 	if err != nil {
 		return "", err
@@ -54,7 +72,7 @@ func encryptPrivateKeyWithKMS(privateKey, kmsKeyID, awsRegion string) (key strin
 	}
 	resp, err := kmsSvc.Encrypt(ctx, params)
 	if err != nil {
-		return "", fmt.Errorf("unable to encrypt parameter: %v", err)
+		return "", kmsCallError(ctx, "encrypt", err)
 	}
 
 	encodedPrivKey := base64.StdEncoding.EncodeToString(resp.CiphertextBlob)
