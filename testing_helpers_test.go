@@ -2,9 +2,21 @@ package ejsonkms
 
 import (
 	"context"
+	"os"
+	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 )
+
+// requireLocalKMS skips the test unless AWS_ENDPOINT_URL_KMS is set, as it
+// is in the compose tests service. Without it, the real KMS client would
+// call AWS KMS with the developer's own credentials.
+func requireLocalKMS(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AWS_ENDPOINT_URL_KMS") == "" {
+		t.Skip("needs a local KMS endpoint in AWS_ENDPOINT_URL_KMS; run the tests through docker compose")
+	}
+}
 
 // mockKMSClient is an in-process stand-in for KMS. Encrypt returns the
 // plaintext as the ciphertext and Decrypt returns the ciphertext as the
