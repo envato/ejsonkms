@@ -52,24 +52,13 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 	return err
 }
 
-// ejsonKmsFile - an ejson file
-type ejsonKmsFile struct {
-	PublicKey     string `json:"_public_key"`
-	PrivateKeyEnc string `json:"_private_key_enc"`
-}
-
 func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string) error {
 	ejsonKmsKeys, err := Keygen(kmsKeyID, awsRegion)
 	if err != nil {
 		return err
 	}
 
-	ejsonKmsFile := ejsonKmsFile{
-		PublicKey:     ejsonKmsKeys.PublicKey,
-		PrivateKeyEnc: ejsonKmsKeys.PrivateKeyEnc,
-	}
-
-	ejsonFile, err := json.MarshalIndent(ejsonKmsFile, "", "  ")
+	ejsonFile, err := json.MarshalIndent(ejsonKmsKeys, "", "  ")
 	if err != nil {
 		return err
 	}

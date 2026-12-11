@@ -37,6 +37,19 @@ func TestKeygen(t *testing.T) {
 			So(string(mock.encryptCalls[0].Plaintext), ShouldEqual, keys.PrivateKey)
 			So(keys.PrivateKeyEnc, ShouldEqual, base64.StdEncoding.EncodeToString([]byte(keys.PrivateKey)))
 		})
+
+		Convey("marshals to the file's key fields, without the plaintext private key", func() {
+			marshalled, err := json.Marshal(keys)
+			So(err, ShouldBeNil)
+			So(string(marshalled), ShouldNotContainSubstring, keys.PrivateKey)
+
+			var fields map[string]string
+			So(json.Unmarshal(marshalled, &fields), ShouldBeNil)
+			So(fields, ShouldResemble, map[string]string{
+				"_public_key":      keys.PublicKey,
+				"_private_key_enc": keys.PrivateKeyEnc,
+			})
+		})
 	})
 }
 
