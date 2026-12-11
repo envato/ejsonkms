@@ -14,7 +14,7 @@ services:
     build: .
     volumes:
       - "./:/go/src/github.com/envato/ejsonkms"
-    command: ["go", "test"]
+    command: ["go", "test", "./..."]
     environment:
       AWS_ACCESS_KEY_ID: '123'
       AWS_SECRET_ACCESS_KEY: xyz
