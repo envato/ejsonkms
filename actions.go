@@ -35,16 +35,19 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 		return err
 	}
 
-	target := os.Stdout
-	if outFile != "" {
-		target, err = os.Create(outFile)
-		if err != nil {
-			return err
-		}
-		defer target.Close()
+	if outFile == "" {
+		_, err = os.Stdout.Write(decrypted)
+		return err
 	}
-
+	// Restrict new files without changing existing destinations' permissions.
+	target, err := os.OpenFile(outFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
 	_, err = target.Write(decrypted)
+	if cerr := target.Close(); err == nil {
+		err = cerr
+	}
 	return err
 }
 
