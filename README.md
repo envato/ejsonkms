@@ -85,25 +85,21 @@ exports="$(ejsonkms env secrets.ejson)" || exit 1
 eval "$exports"
 ```
 
-Don't combine the two lines into `eval "$(ejsonkms env secrets.ejson)"`. That one-line form ignores whether ejsonkms failed, even under `set -e`, so if decryption fails, the script carries on with the variables unset. Keep the double quotes in both lines: without them, the shell splits and expands the output before `eval` runs it, which corrupts values that contain repeated spaces or newlines.
+In a script that is sourced rather than run, use `return 1` instead of `exit 1`, which would close the shell that sourced it.
 
-Note that only secrets under the "environment" key will be exported using the `env` command.
+Don't combine the two lines into `eval "$(ejsonkms env secrets.ejson)"`. That one-line form ignores whether ejsonkms failed, even under `set -e`, so if decryption fails, the script carries on with the variables unset. Keep the double quotes around `$exports` in the `eval` line: without them, the shell splits and expands the output before `eval` runs it, which corrupts values that contain repeated spaces or newlines.
+
+Only secrets under the `environment` key are exported, and only those with string values. A file with no `environment` key, or whose `environment` is not an object, makes `env` print nothing and succeed, so the script above carries on with no variables set.
 
 ## Testing
 
-Most tests use an in-process stand-in for KMS, so `go test ./...` runs them anywhere. One end-to-end test
-calls the local KMS container through the real AWS client. Compose passes the container's address in
-`EJSONKMS_TEST_KMS_ENDPOINT`. Without it, a plain `go test ./...` skips the test, and CI fails. Run the full
-suite through compose:
+Most tests use an in-process stand-in for KMS, so `go test ./...` runs them anywhere. One end-to-end test calls the local KMS container through the real AWS client. Compose passes the container's address in `EJSONKMS_TEST_KMS_ENDPOINT`. Without it, a plain `go test ./...` skips the test, and CI fails. Run the full suite through compose:
 
 ```
 docker compose run --rm --build tests
 ```
 
-The SDK reads its region and endpoint from the standard AWS environment variables and shared config. The
-compose file sets `AWS_ENDPOINT_URL_KMS` to point it at the container; the same variable points an `ejsonkms`
-binary at any other KMS-compatible endpoint. Versions before 0.4.0 used a custom `FAKE_AWSKMS_URL` variable
-for the same purpose, which is no longer read.
+An `ejsonkms` binary reads its region and endpoint from the standard AWS environment variables and shared config. The compose file also sets `AWS_ENDPOINT_URL_KMS` and dummy credentials, so a binary run inside the tests container talks to the local KMS container; the same variable points a binary at any other KMS-compatible endpoint. Versions before 0.4.0 used a custom `FAKE_AWSKMS_URL` variable for the same purpose, which is no longer read.
 
 ## pre-commit hook
 

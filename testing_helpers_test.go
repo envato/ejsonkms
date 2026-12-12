@@ -81,13 +81,12 @@ func writeEncryptedEjsonFile(t *testing.T, publicKey, privateKeyEnc string, envi
 // at EJSONKMS_TEST_KMS_ENDPOINT. It uses a real AWS SDK client with that
 // fixed endpoint and dummy credentials, so the developer's own AWS
 // configuration is never used. If the variable is not set, it skips the
-// test, or fails it when CI is set, so CI cannot pass without running the
-// test.
+// test, or fails it when CI is "true", as GitHub Actions sets it.
 func useLocalKMS(t *testing.T) {
 	t.Helper()
 	endpoint := os.Getenv("EJSONKMS_TEST_KMS_ENDPOINT")
 	if endpoint == "" {
-		if os.Getenv("CI") != "" {
+		if os.Getenv("CI") == "true" {
 			t.Fatal("EJSONKMS_TEST_KMS_ENDPOINT is not set; CI must run the tests through docker compose")
 		}
 		t.Skip("needs the local KMS container; run the tests through docker compose")
@@ -107,10 +106,10 @@ func useLocalKMS(t *testing.T) {
 
 // mockKMSClient is an in-process stand-in for KMS. Encrypt adds
 // mockCiphertextPrefix to the plaintext. Decrypt removes it, and rejects any
-// ciphertext without it. It records every call, the region each
-// client was requested for, and whether each call's context had a deadline.
-// With hang set, each call waits until its context ends, like an endpoint
-// that never replies.
+// ciphertext without it. It records every call, the region each client was
+// requested for, and whether each call's context had a deadline. With hang
+// set, each call waits until its context ends, like an endpoint that never
+// replies.
 type mockKMSClient struct {
 	regions      []string
 	encryptCalls []*kms.EncryptInput

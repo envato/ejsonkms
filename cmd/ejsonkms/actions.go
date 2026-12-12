@@ -169,11 +169,11 @@ type keygenOptions struct {
 	// outFile is the path to write the new EJSON file to. When empty, the
 	// file is written to stdout.
 	outFile string
-	// printPrivateKey also writes the plaintext private key to stderr, after
-	// the EJSON file has been written.
+	// printPrivateKey is set when the plaintext private key should also go to
+	// stderr, after the EJSON file is written.
 	printPrivateKey bool
-	// force replaces outFile if it already exists. Without it, an existing
-	// outFile is refused.
+	// force allows replacing outFile if it already exists. Without it, an
+	// existing outFile is refused.
 	force bool
 }
 
@@ -230,10 +230,9 @@ func keygenAction(args []string, opts keygenOptions) error {
 	return nil
 }
 
-// writeKeygenOutput writes a new EJSON file's contents to outFile and
-// returns any error from writing or closing it. Unless force is set, it
-// refuses to replace an existing file, since the new file holds only the new
-// keys and the secrets in the old one would be lost.
+// writeKeygenOutput writes a new EJSON file's contents to outFile. Unless
+// force is set, it refuses to replace an existing file, since the new file
+// holds only the new keys and the secrets in the old one would be lost.
 func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if force {
@@ -253,9 +252,10 @@ func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 	return err
 }
 
-// writesToDescriptor reports whether path names one of the process's open
-// file descriptors, such as /dev/stdout or /dev/fd/3, rather than a file on
-// disk. Its target may be a regular file, as when stdout is redirected to one.
+// writesToDescriptor reports whether path is one of the special paths that
+// stand for an open file descriptor, such as /dev/stdout or /dev/fd/3,
+// rather than a file on disk. What it leads to may be a regular file, as
+// when stdout is redirected to one.
 func writesToDescriptor(path string) bool {
 	clean := filepath.Clean(path)
 	switch {
@@ -271,8 +271,6 @@ func writesToDescriptor(path string) bool {
 // already exists and force is not set.
 var errOutputExists = errors.New("output file already exists")
 
-// existingKeygenOutputError returns the error for an outFile that keygen
-// will not replace.
 func existingKeygenOutputError(outFile string) error {
 	return fmt.Errorf("%w: %s; replacing it deletes the secrets in it, so pass --force to replace it anyway", errOutputExists, outFile)
 }

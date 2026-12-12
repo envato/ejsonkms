@@ -7,7 +7,8 @@ import (
 	"github.com/urfave/cli"
 )
 
-// version information. This will be overridden by the ldflags
+// version is the release version, which goreleaser sets at build time with
+// its default -X main.version linker flag. Other builds report "dev".
 var version = "dev"
 
 // fail prints the error message to stderr, then ends execution.
