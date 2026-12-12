@@ -279,13 +279,29 @@ func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 // when stdout is redirected to one.
 func writesToDescriptor(path string) bool {
 	clean := filepath.Clean(path)
-	switch {
-	case clean == "/dev/stdout", clean == "/dev/stderr":
-		return true
-	case strings.HasPrefix(clean, "/dev/fd/"), strings.HasPrefix(clean, "/proc/self/fd/"):
+	if clean == "/dev/stdout" || clean == "/dev/stderr" {
 		return true
 	}
+	for _, prefix := range []string{"/dev/fd/", "/proc/self/fd/"} {
+		if number, ok := strings.CutPrefix(clean, prefix); ok {
+			return isDigits(number)
+		}
+	}
 	return false
+}
+
+// isDigits reports whether s is a non-empty run of the digits 0 to 9, as in
+// a file descriptor number.
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // isCharDevice reports whether path leads to a character device such as

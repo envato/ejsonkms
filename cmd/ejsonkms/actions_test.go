@@ -583,3 +583,19 @@ func TestEnvAction(t *testing.T) {
 		})
 	})
 }
+
+func TestWritesToDescriptor(t *testing.T) {
+	Convey("writesToDescriptor", t, func() {
+		Convey("accepts paths that stand for a file descriptor", func() {
+			for _, path := range []string{"/dev/stdout", "/dev/stderr", "/dev/fd/3", "/proc/self/fd/12", "/dev/fd/3/"} {
+				So(writesToDescriptor(path), ShouldBeTrue)
+			}
+		})
+
+		Convey("rejects other paths, including files inside a directory reached through a descriptor", func() {
+			for _, path := range []string{"/dev/fd/3/secrets.ejson", "/proc/self/fd/3/secrets.ejson", "/dev/fd/", "/dev/fd/x", "/dev/null", "secrets.json"} {
+				So(writesToDescriptor(path), ShouldBeFalse)
+			}
+		})
+	})
+}
