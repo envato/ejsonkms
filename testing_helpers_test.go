@@ -166,7 +166,8 @@ func (m *mockKMSClient) Decrypt(ctx context.Context, input *kms.DecryptInput, _ 
 }
 
 // setupMockKMS routes every KMS call to the returned mock until restore is
-// called. Defer restore so later tests use the real client.
+// called. Defer restore to put back the factory TestMain installed, which
+// fails any test that reaches the real KMS client.
 func setupMockKMS() (mock *mockKMSClient, restore func()) {
 	mock = &mockKMSClient{}
 	original := kmsClientFactory

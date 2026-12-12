@@ -1,10 +1,76 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+// runMainEnv is the environment variable that makes the test binary run as
+// the ejsonkms command; see TestMain.
+const runMainEnv = "EJSONKMS_TEST_RUN_MAIN"
+
+// runMain runs the ejsonkms command with args in a new process, where every
+// library call that reaches KMS fails, and returns its output and exit code.
+func runMain(t *testing.T, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), runMainEnv+"=1")
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	switch {
+	case errors.As(err, &exitErr):
+		code = exitErr.ExitCode()
+	case err != nil:
+		t.Fatalf("run ejsonkms: %v", err)
+	}
+	return out.String(), errOut.String(), code
+}
+
+func TestExitStatus(t *testing.T) {
+	ejsonFile := filepath.Join(t.TempDir(), "secrets.ejson")
+	if err := os.WriteFile(ejsonFile, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("exits 0 when the command succeeds", func(t *testing.T) {
+		stdout, _, code := runMain(t, "--version")
+		if code != 0 || !strings.Contains(stdout, "ejsonkms version") {
+			t.Errorf("exit code %d, stdout %q; want 0 and the version", code, stdout)
+		}
+	})
+
+	for _, c := range []struct {
+		name    string
+		args    []string
+		message string
+	}{
+		{"env", []string{"env", ejsonFile}, "error: "},
+		{"decrypt", []string{"decrypt", ejsonFile}, "Decryption failed: "},
+		{"keygen", []string{"keygen", "--kms-key-id", "alias/test"}, "Key generation failed: "},
+		{"encrypt", []string{"encrypt", filepath.Join(t.TempDir(), "missing.ejson")}, "Encryption failed: "},
+	} {
+		t.Run(c.name+" exits 1 with nothing on stdout when it fails", func(t *testing.T) {
+			stdout, stderr, code := runMain(t, c.args...)
+			if code != 1 {
+				t.Errorf("exit code %d, want 1", code)
+			}
+			if stdout != "" {
+				t.Errorf("stdout %q, want nothing", stdout)
+			}
+			if !strings.Contains(stderr, c.message) {
+				t.Errorf("stderr %q, want it to contain %q", stderr, c.message)
+			}
+		})
+	}
+}
 
 // runKeygen runs the app's keygen command with args and returns the
 // arguments and options it passed to keygenCommand.

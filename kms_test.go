@@ -14,7 +14,7 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-func TestKMSPrivateKeyRoundTrip(t *testing.T) {
+func TestEncryptDecryptPrivateKeyWithKMS(t *testing.T) {
 	Convey("With a mocked KMS client", t, func() {
 		mock, restore := setupMockKMS()
 		defer restore()
@@ -123,10 +123,8 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 
 func TestNewKmsClient(t *testing.T) {
 	// newKmsClient sends no request, so these cases need neither a KMS
-	// endpoint nor credentials. Clear the variables that set the region,
-	// profile, endpoint and CA bundle, and point the SDK at shared config
-	// files that do not exist, so the developer's own AWS setup does not
-	// change the results.
+	// endpoint nor credentials. The settings below are cleared so the
+	// developer's own AWS setup does not change the results.
 	for _, name := range []string{
 		"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE",
 		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_KMS",
