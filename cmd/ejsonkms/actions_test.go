@@ -160,8 +160,8 @@ func TestDecryptAction(t *testing.T) {
 			So(fake.decryptCalls, ShouldResemble, [][2]string{{path, "us-east-1"}})
 		})
 
-		Convey("creates a new output file readable only by its owner", func() {
-			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile}), ShouldBeNil)
+		Convey("with private, creates a new output file readable only by its owner", func() {
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true}), ShouldBeNil)
 
 			contents, err := os.ReadFile(outFile)
 			So(err, ShouldBeNil)
@@ -171,14 +171,14 @@ func TestDecryptAction(t *testing.T) {
 			So(info.Mode().Perm()&0o077, ShouldEqual, 0)
 		})
 
-		Convey("writes into an existing owner-only file in place", func() {
+		Convey("with private, writes into an existing owner-only file in place", func() {
 			So(os.WriteFile(outFile, []byte(strings.Repeat("old contents\n", 400)), 0o600), ShouldBeNil)
 			link := filepath.Join(filepath.Dir(outFile), "hard-link.json")
 			So(os.Link(outFile, link), ShouldBeNil)
 			before, err := os.Stat(outFile)
 			So(err, ShouldBeNil)
 
-			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile}), ShouldBeNil)
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true}), ShouldBeNil)
 
 			contents, err := os.ReadFile(outFile)
 			So(err, ShouldBeNil)
@@ -192,12 +192,12 @@ func TestDecryptAction(t *testing.T) {
 			So(string(linked), ShouldEqual, string(fake.decrypted))
 		})
 
-		Convey("refuses an existing file its group or other users can access, leaving it unchanged", func() {
+		Convey("with private, refuses an existing file its group or other users can access, leaving it unchanged", func() {
 			for _, mode := range []os.FileMode{0o644, 0o640, 0o660, 0o604} {
 				So(os.WriteFile(outFile, []byte("old contents\n"), 0o600), ShouldBeNil)
 				So(os.Chmod(outFile, mode), ShouldBeNil)
 
-				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile})
+				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldEqual, fmt.Sprintf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, mode))
 
@@ -210,12 +210,12 @@ func TestDecryptAction(t *testing.T) {
 			}
 		})
 
-		Convey("refuses a symlink at the output path, leaving it and its target alone", func() {
+		Convey("with private, refuses a symlink at the output path, leaving it and its target alone", func() {
 			victim := filepath.Join(t.TempDir(), "victim")
 			So(os.WriteFile(victim, []byte("someone else's file\n"), 0o644), ShouldBeNil)
 			So(os.Symlink(victim, outFile), ShouldBeNil)
 
-			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile})
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, outFile+" is a symbolic link")
 
@@ -227,7 +227,7 @@ func TestDecryptAction(t *testing.T) {
 			So(info.Mode()&os.ModeSymlink, ShouldNotEqual, 0)
 		})
 
-		Convey("with a file owned by another user", func() {
+		Convey("with private and a file owned by another user", func() {
 			existing := "another user's contents\n"
 			So(os.WriteFile(outFile, []byte(existing), 0o600), ShouldBeNil)
 			original := geteuid
@@ -235,7 +235,7 @@ func TestDecryptAction(t *testing.T) {
 
 			Convey("refuses to write into it", func() {
 				geteuid = func() int { return os.Geteuid() + 1 }
-				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile})
+				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldContainSubstring, outFile+" belongs to another user")
 				contents, readErr := os.ReadFile(outFile)
@@ -245,11 +245,37 @@ func TestDecryptAction(t *testing.T) {
 
 			Convey("writes into it when running as root", func() {
 				geteuid = func() int { return 0 }
-				So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile}), ShouldBeNil)
+				So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true}), ShouldBeNil)
 				contents, err := os.ReadFile(outFile)
 				So(err, ShouldBeNil)
 				So(string(contents), ShouldEqual, string(fake.decrypted))
 			})
+		})
+
+		Convey("without private, replaces an existing file's contents and keeps its permissions", func() {
+			So(os.WriteFile(outFile, []byte(strings.Repeat("old contents\n", 400)), 0o600), ShouldBeNil)
+			So(os.Chmod(outFile, 0o644), ShouldBeNil)
+
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile}), ShouldBeNil)
+
+			contents, err := os.ReadFile(outFile)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldEqual, string(fake.decrypted))
+			info, err := os.Stat(outFile)
+			So(err, ShouldBeNil)
+			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o644))
+		})
+
+		Convey("without private, writes through a symlink at the output path", func() {
+			target := filepath.Join(t.TempDir(), "target.json")
+			So(os.WriteFile(target, []byte("old contents\n"), 0o600), ShouldBeNil)
+			So(os.Symlink(target, outFile), ShouldBeNil)
+
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile}), ShouldBeNil)
+
+			contents, err := os.ReadFile(target)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldEqual, string(fake.decrypted))
 		})
 
 		Convey("writes through a file descriptor path that leads to a regular file", func() {
@@ -265,8 +291,9 @@ func TestDecryptAction(t *testing.T) {
 			So(string(contents), ShouldEqual, string(fake.decrypted))
 		})
 
-		Convey("writes to a character device such as /dev/null", func() {
+		Convey("writes to a character device such as /dev/null, with or without private", func() {
 			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: os.DevNull}), ShouldBeNil)
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: os.DevNull, private: true}), ShouldBeNil)
 			info, err := os.Stat(os.DevNull)
 			So(err, ShouldBeNil)
 			So(info.Mode().IsRegular(), ShouldBeFalse)
