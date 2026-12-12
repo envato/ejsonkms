@@ -107,9 +107,9 @@ func useLocalKMS(t *testing.T) {
 // mockKMSClient is an in-process stand-in for KMS. Encrypt adds
 // mockCiphertextPrefix to the plaintext. Decrypt removes it, and rejects any
 // ciphertext without it. It records every call, the region each client was
-// requested for, and whether each call's context had a deadline. With hang
-// set, each call waits until its context ends, like an endpoint that never
-// replies.
+// requested for, and whether each call's context had a deadline. A call whose
+// context has already ended fails, as with a real client. With hang set, each
+// call waits until its context ends, like an endpoint that never replies.
 type mockKMSClient struct {
 	regions      []string
 	encryptCalls []*kms.EncryptInput
@@ -126,6 +126,9 @@ type mockKMSClient struct {
 func (m *mockKMSClient) await(ctx context.Context) error {
 	_, ok := ctx.Deadline()
 	m.hadDeadline = append(m.hadDeadline, ok)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !m.hang {
 		return nil
 	}
