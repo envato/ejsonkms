@@ -16,19 +16,17 @@ type kmsAPI interface {
 	Decrypt(ctx context.Context, params *kms.DecryptInput, optFns ...func(*kms.Options)) (*kms.DecryptOutput, error)
 }
 
-// kmsClientFactory builds the KMS client every KMS call goes through. Tests
-// swap in a mock with setupMockKMS, so they run without a KMS endpoint.
+// kmsClientFactory builds the KMS client every KMS call goes through.
 var kmsClientFactory = newKmsClient
 
 // kmsTimeout is how long each KMS call may take, including any credential
 // lookup it starts. An endpoint that stops responding then fails the command
-// instead of hanging it. Tests shorten it.
+// instead of hanging it.
 var kmsTimeout = 30 * time.Second
 
-// kmsCallError wraps err from a KMS call made with ctx. When ctx's deadline
-// has passed, it says the call ran out of time and that the time includes
-// fetching AWS credentials, because the slow part may have been KMS or the
-// credentials.
+// kmsCallError wraps err from a KMS call made with ctx. For a timeout, the
+// error names both possible causes, KMS and fetching AWS credentials, since
+// either may have been the slow part.
 func kmsCallError(ctx context.Context, action string, err error) error {
 	if ctx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("unable to %s private key: KMS call, including fetching AWS credentials, did not finish within %s: %w", action, kmsTimeout, err)

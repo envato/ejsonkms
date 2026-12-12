@@ -106,9 +106,10 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 
 func TestNewKmsClient(t *testing.T) {
 	// newKmsClient sends no request, so these cases need neither a KMS
-	// endpoint nor credentials. Clear every variable the SDK reads when it
-	// loads config, and point it at a shared config that does not exist, so
-	// the developer's own AWS setup cannot reach the assertions.
+	// endpoint nor credentials. Clear the variables that set the region,
+	// profile, endpoint and CA bundle, and point the SDK at shared config
+	// files that do not exist, so the developer's own AWS setup does not
+	// change the results.
 	for _, name := range []string{
 		"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE",
 		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_KMS",

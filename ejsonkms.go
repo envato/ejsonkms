@@ -48,7 +48,11 @@ func Keygen(kmsKeyID, awsRegion string) (EjsonKmsKeys, error) {
 	return ejsonKmsKeys, nil
 }
 
-// Decrypt decrypts an EJSON file
+// Decrypt decrypts the EJSON file at ejsonFilePath and returns its JSON with
+// every secret in plaintext. It decrypts the file's private key with KMS in
+// awsRegion; an empty awsRegion means the region comes from the AWS
+// environment variables and shared config. For a file with no
+// _private_key_enc field, the error wraps ErrMissingPrivateKeyEnc.
 func Decrypt(ejsonFilePath, awsRegion string) ([]byte, error) {
 	data, err := os.ReadFile(ejsonFilePath)
 	if err != nil {
@@ -73,14 +77,14 @@ func Decrypt(ejsonFilePath, awsRegion string) ([]byte, error) {
 	return output.Bytes(), nil
 }
 
-// ErrMissingPrivateKeyEnc is the error for an EJSON file with no
-// _private_key_enc field. Without that field there is no KMS-encrypted
+// ErrMissingPrivateKeyEnc is the error Decrypt wraps for an EJSON file with
+// no _private_key_enc field. Without that field there is no KMS-encrypted
 // private key to decrypt the file with.
 var ErrMissingPrivateKeyEnc = errors.New("no _private_key_enc field")
 
 // extractPrivateKeyEnc returns the _private_key_enc field of data, the
-// contents of the EJSON file at ejsonFilePath, which names the file in the
-// error when the field is missing.
+// contents of the EJSON file at ejsonFilePath. The error for a missing field
+// names that file.
 func extractPrivateKeyEnc(ejsonFilePath string, data []byte) (string, error) {
 	var ejsonKmsKeys EjsonKmsKeys
 
@@ -93,13 +97,4 @@ func extractPrivateKeyEnc(ejsonFilePath string, data []byte) (string, error) {
 	}
 
 	return ejsonKmsKeys.PrivateKeyEnc, nil
-}
-
-// findPrivateKeyEnc reads a file and extracts the private key
-func findPrivateKeyEnc(ejsonFilePath string) (string, error) {
-	data, err := os.ReadFile(ejsonFilePath)
-	if err != nil {
-		return "", err
-	}
-	return extractPrivateKeyEnc(ejsonFilePath, data)
 }
