@@ -3,11 +3,14 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
 
+	"github.com/envato/ejsonkms"
+	"github.com/kami-zh/go-capturer"
 	. "github.com/smartystreets/goconvey/convey"
 )
 
@@ -59,6 +62,67 @@ func TestDecryptActionDefaultMode(t *testing.T) {
 			info, err := os.Stat(outFile)
 			So(err, ShouldBeNil)
 			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o644))
+		})
+	})
+}
+
+func TestKeygenActionForceSymlink(t *testing.T) {
+	Convey("keygenAction with force and a symlink at the output path", t, func() {
+		_, restore := setupFakeLibrary()
+		defer restore()
+
+		dir := t.TempDir()
+		target := filepath.Join(dir, "target.ejson")
+		So(os.WriteFile(target, []byte("old keys\n"), 0o600), ShouldBeNil)
+		link := filepath.Join(dir, "secrets.ejson")
+		So(os.Symlink(target, link), ShouldBeNil)
+
+		var err error
+		capturer.CaptureStdout(func() {
+			err = keygenAction(nil, keygenOptions{kmsKeyID: "alias/test", outFile: link, force: true})
+		})
+
+		Convey("writes through the link to its target, keeping the link", func() {
+			So(err, ShouldBeNil)
+			contents, readErr := os.ReadFile(target)
+			So(readErr, ShouldBeNil)
+			So(string(contents), ShouldContainSubstring, `"_public_key"`)
+			info, statErr := os.Lstat(link)
+			So(statErr, ShouldBeNil)
+			So(info.Mode()&os.ModeSymlink, ShouldNotEqual, 0)
+		})
+	})
+}
+
+func TestKeygenActionOutputReplacedDuringKMS(t *testing.T) {
+	Convey("keygenAction when a symlink to /dev/null is pointed at an existing file during the KMS call", t, func() {
+		fake, restore := setupFakeLibrary()
+		defer restore()
+
+		dir := t.TempDir()
+		existing := filepath.Join(dir, "existing.ejson")
+		So(os.WriteFile(existing, []byte("existing secrets\n"), 0o600), ShouldBeNil)
+		link := filepath.Join(dir, "secrets.ejson")
+		So(os.Symlink(os.DevNull, link), ShouldBeNil)
+
+		fakeKeygen := generateKeys
+		generateKeys = func(kmsKeyID, awsRegion string) (ejsonkms.EjsonKmsKeys, error) {
+			So(os.Remove(link), ShouldBeNil)
+			So(os.Symlink(existing, link), ShouldBeNil)
+			return fakeKeygen(kmsKeyID, awsRegion)
+		}
+
+		var err error
+		capturer.CaptureStdout(func() {
+			err = keygenAction(nil, keygenOptions{kmsKeyID: "alias/test", outFile: link})
+		})
+
+		Convey("refuses the existing file and leaves it unchanged", func() {
+			So(fake.keygenCalls, ShouldHaveLength, 1)
+			So(errors.Is(err, errOutputExists), ShouldBeTrue)
+			contents, readErr := os.ReadFile(existing)
+			So(readErr, ShouldBeNil)
+			So(string(contents), ShouldEqual, "existing secrets\n")
 		})
 	})
 }
