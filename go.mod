@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/Shopify/ejson v1.7.0
 	github.com/Shopify/ejson2env/v2 v2.1.0
+	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.27
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.3
 	github.com/kami-zh/go-capturer v0.0.0-20171211120116-e492ea43421d
@@ -14,7 +15,6 @@ require (
 
 require (
 	al.essio.dev/pkg/shellescape v1.6.1 // indirect
-	github.com/aws/aws-sdk-go-v2 v1.49.0 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.8 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.12 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.15 // indirect

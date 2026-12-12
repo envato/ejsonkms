@@ -2,6 +2,7 @@ package ejsonkms
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 		Convey("encrypting then decrypting a private key returns the original", func() {
 			enc, err := encryptPrivateKeyWithKMS("my-private-key", "alias/test", "us-east-1")
 			So(err, ShouldBeNil)
-			So(enc, ShouldEqual, "bXktcHJpdmF0ZS1rZXk=")
+			So(enc, ShouldEqual, base64.StdEncoding.EncodeToString([]byte("mock-kms-ciphertext:my-private-key")))
 			So(len(mock.encryptCalls), ShouldEqual, 1)
 			So(*mock.encryptCalls[0].KeyId, ShouldEqual, "alias/test")
 			So(string(mock.encryptCalls[0].Plaintext), ShouldEqual, "my-private-key")
@@ -29,7 +30,7 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			So(err, ShouldBeNil)
 			So(dec, ShouldEqual, "my-private-key")
 			So(len(mock.decryptCalls), ShouldEqual, 1)
-			So(string(mock.decryptCalls[0].CiphertextBlob), ShouldEqual, "my-private-key")
+			So(string(mock.decryptCalls[0].CiphertextBlob), ShouldEqual, "mock-kms-ciphertext:my-private-key")
 			So(mock.regions, ShouldResemble, []string{"us-east-1", "us-east-1"})
 		})
 

@@ -226,8 +226,9 @@ func TestKeygenAction(t *testing.T) {
 			So(json.Unmarshal([]byte(contents), &file), ShouldBeNil)
 			So(len(file), ShouldEqual, 2)
 			So(hexKey.MatchString(file["_public_key"]), ShouldBeTrue)
-			wrapped := base64.StdEncoding.EncodeToString(mock.encryptCalls[0].Plaintext)
-			So(file["_private_key_enc"], ShouldEqual, wrapped)
+			plaintextKey := mock.encryptCalls[0].Plaintext
+			So(file["_private_key_enc"], ShouldEqual, base64.StdEncoding.EncodeToString(mockEncrypt(plaintextKey)))
+			So(file["_private_key_enc"], ShouldNotEqual, base64.StdEncoding.EncodeToString(plaintextKey))
 		}
 
 		Convey("writes only the EJSON file when given an output file", func() {
@@ -302,7 +303,8 @@ func TestKeygenAction(t *testing.T) {
 		})
 
 		Convey("with an existing output file", func() {
-			So(os.WriteFile(outFile, []byte("existing secrets\n"), 0o644), ShouldBeNil)
+			existing := strings.Repeat("existing secrets\n", 300)
+			So(os.WriteFile(outFile, []byte(existing), 0o644), ShouldBeNil)
 
 			Convey("refuses to replace it, before calling KMS", func() {
 				stdout, _, err := keygen(outFile, false, false)
@@ -314,7 +316,7 @@ func TestKeygenAction(t *testing.T) {
 
 				contents, readErr := os.ReadFile(outFile)
 				So(readErr, ShouldBeNil)
-				So(string(contents), ShouldEqual, "existing secrets\n")
+				So(string(contents), ShouldEqual, existing)
 			})
 
 			Convey("replaces it when forced", func() {
@@ -325,6 +327,49 @@ func TestKeygenAction(t *testing.T) {
 				So(readErr, ShouldBeNil)
 				assertKeyFile(string(contents))
 			})
+		})
+	})
+}
+
+func TestWriteKeygenOutput(t *testing.T) {
+	Convey("writeKeygenOutput", t, func() {
+		dir := t.TempDir()
+		outFile := filepath.Join(dir, "secrets.ejson")
+		existing := strings.Repeat("existing secrets\n", 300)
+
+		Convey("creates a new file", func() {
+			So(writeKeygenOutput(outFile, []byte("new keys\n"), false), ShouldBeNil)
+			contents, err := os.ReadFile(outFile)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldEqual, "new keys\n")
+		})
+
+		Convey("refuses an existing file without force, leaving it unchanged", func() {
+			So(os.WriteFile(outFile, []byte(existing), 0o644), ShouldBeNil)
+			err := writeKeygenOutput(outFile, []byte("new keys\n"), false)
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, outFile+" already exists")
+			contents, readErr := os.ReadFile(outFile)
+			So(readErr, ShouldBeNil)
+			So(string(contents), ShouldEqual, existing)
+		})
+
+		Convey("refuses a dangling symlink without force, creating nothing", func() {
+			missing := filepath.Join(dir, "missing")
+			So(os.Symlink(missing, outFile), ShouldBeNil)
+			err := writeKeygenOutput(outFile, []byte("new keys\n"), false)
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "already exists")
+			_, statErr := os.Stat(missing)
+			So(os.IsNotExist(statErr), ShouldBeTrue)
+		})
+
+		Convey("replaces a longer existing file entirely when forced", func() {
+			So(os.WriteFile(outFile, []byte(existing), 0o644), ShouldBeNil)
+			So(writeKeygenOutput(outFile, []byte("new keys\n"), true), ShouldBeNil)
+			contents, err := os.ReadFile(outFile)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldEqual, "new keys\n")
 		})
 	})
 }

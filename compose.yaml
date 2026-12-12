@@ -20,5 +20,6 @@ services:
       AWS_SECRET_ACCESS_KEY: xyz
       AWS_REGION: us-east-1
       AWS_ENDPOINT_URL_KMS: http://awskms:8080
+      EJSONKMS_TEST_KMS_ENDPOINT: http://awskms:8080
     links:
       - awskms
