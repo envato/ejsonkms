@@ -254,7 +254,8 @@ func keygenAction(args []string, opts keygenOptions) error {
 // writeKeygenOutput writes a new EJSON file's contents to outFile. Unless
 // force is set, it refuses to replace an existing file, since the new file
 // holds only the new keys and the secrets in the old one would be lost. An
-// existing character device, such as /dev/null, is written to either way.
+// existing character device, such as /dev/null, is written to with or
+// without force.
 func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 	if force {
 		return openAndWrite(outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666, contents)
@@ -275,8 +276,9 @@ func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 
 // writesToDescriptor reports whether path is one of the special paths that
 // stand for an open file descriptor, such as /dev/stdout or /dev/fd/3,
-// rather than a file on disk. What it leads to may be a regular file, as
-// when stdout is redirected to one.
+// rather than a file on disk. A path below one, such as
+// /dev/fd/3/secrets.ejson, is a file on disk. The descriptor itself may lead
+// to a regular file, as when stdout is redirected to one.
 func writesToDescriptor(path string) bool {
 	clean := filepath.Clean(path)
 	if clean == "/dev/stdout" || clean == "/dev/stderr" {
@@ -290,8 +292,8 @@ func writesToDescriptor(path string) bool {
 	return false
 }
 
-// isDigits reports whether s is a non-empty run of the digits 0 to 9, as in
-// a file descriptor number.
+// isDigits reports whether s is made only of the digits 0 to 9, with at
+// least one, as a file descriptor number is.
 func isDigits(s string) bool {
 	if s == "" {
 		return false
@@ -313,9 +315,10 @@ func isCharDevice(path string) bool {
 
 // openExistingDevice opens the existing file at outFile for keygen to write
 // to, without truncating it, and returns it only if it is a character
-// device. Any other file, or a symbolic link to nothing, is refused as an
-// existing file and left untouched. Checking the opened file, rather than the
-// path, means a path replaced after an earlier check is still refused.
+// device. Any other file, or a symbolic link whose target doesn't exist, is
+// refused as an existing file and left untouched. Because it checks the file
+// it opened rather than the path, a path replaced after an earlier check is
+// still refused.
 func openExistingDevice(outFile string) (*os.File, error) {
 	target, err := os.OpenFile(outFile, os.O_WRONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
