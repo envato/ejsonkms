@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/Shopify/ejson"
@@ -276,16 +275,16 @@ func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 
 // writesToDescriptor reports whether path is one of the special paths that
 // stand for an open file descriptor, such as /dev/stdout or /dev/fd/3,
-// rather than a file on disk. A path below one, such as
-// /dev/fd/3/secrets.ejson, is a file on disk. The descriptor itself may lead
-// to a regular file, as when stdout is redirected to one.
+// rather than a file on disk. Only these exact spellings count: a path
+// below one, such as /dev/fd/3/secrets.ejson or /dev/fd/3/../4, can reach a
+// file on disk. The descriptor itself may lead to a regular file, as when
+// stdout is redirected to one.
 func writesToDescriptor(path string) bool {
-	clean := filepath.Clean(path)
-	if clean == "/dev/stdout" || clean == "/dev/stderr" {
+	if path == "/dev/stdout" || path == "/dev/stderr" {
 		return true
 	}
 	for _, prefix := range []string{"/dev/fd/", "/proc/self/fd/"} {
-		if number, ok := strings.CutPrefix(clean, prefix); ok {
+		if number, ok := strings.CutPrefix(path, prefix); ok {
 			return isDigits(number)
 		}
 	}
