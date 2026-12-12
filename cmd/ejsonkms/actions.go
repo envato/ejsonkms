@@ -70,7 +70,8 @@ type decryptOptions struct {
 // args[0] and writes the result to opts.outFile or stdout. Before calling
 // KMS, it returns an error if args does not name exactly one file, if
 // opts.outFile starts with "-" or is the file being decrypted, or if
-// opts.private is set without an opts.outFile it can check.
+// opts.private is set without an opts.outFile it can check. It also resolves
+// a file descriptor path, refusing one whose descriptor is not open.
 func decryptAction(args []string, opts decryptOptions) error {
 	if len(args) < 1 || args[0] == "" {
 		return errors.New("decrypt needs the EJSON file to read, as in: ejsonkms decrypt secrets.ejson")
@@ -93,15 +94,28 @@ func decryptAction(args []string, opts decryptOptions) error {
 	if outFile != "" && sameFile(ejsonFilePath, outFile) {
 		return fmt.Errorf("%s is the file being decrypted; writing to it would replace the encrypted secrets with plaintext", outFile)
 	}
+	var descriptorOut *os.File
+	if outFile != "" && writesToDescriptor(outFile) {
+		var err error
+		if descriptorOut, err = openDescriptorOutput(outFile); err != nil {
+			return err
+		}
+	}
 
 	decrypted, err := decryptEjsonFile(ejsonFilePath, opts.awsRegion)
 	if err != nil {
+		if descriptorOut != nil {
+			descriptorOut.Close()
+		}
 		return err
 	}
 
-	if outFile == "" {
+	switch {
+	case outFile == "":
 		_, err = os.Stdout.Write(decrypted)
 		return err
+	case descriptorOut != nil:
+		return writeAndClose(descriptorOut, decrypted)
 	}
 	return writeDecryptedOutput(outFile, decrypted, opts.private)
 }
@@ -134,27 +148,23 @@ func sameFile(a, b string) bool {
 // act as another user.
 var geteuid = os.Geteuid
 
-// writeDecryptedOutput writes decrypted secrets to outFile. A file
-// descriptor path such as /dev/stdout is always written to directly.
-// Without private, outFile is opened as os.Create opens it: a symbolic link
-// at the path is followed, a new file gets mode 0666 less the umask, and an
-// existing file keeps its permissions.
+// writeDecryptedOutput writes decrypted secrets to outFile, which is not a
+// file descriptor path. Without private, outFile is opened as os.Create opens
+// it: a symbolic link at the path is followed, a new file gets mode 0666 less
+// the umask, and an existing file keeps its permissions.
 //
 // With private, on Unix-like systems, a new file is created readable only
 // by its owner, and an existing regular file is written in place, keeping
 // its owner and group. Only the file's mode bits are checked, not access
 // control lists. The path is refused, before anything is written, if it is
-// a symbolic link; a named pipe or any other file that is neither a regular
-// file nor a character device such as /dev/null; a file with other hard
-// links, which would also receive the secrets; a file owned by another user,
-// even when running as root; or a file its group or other users can access,
-// since they may already have it open and would see the secrets through that
-// open file. A new file whose filesystem does not keep its 0600 mode is
+// a symbolic link; a named pipe, a device other than /dev/null, or any other
+// file that is not a regular file; a file with other hard links, which would
+// also receive the secrets; a file owned by another user, even when running
+// as root; or a file its group or other users can access, since they may
+// already have it open and would see the secrets through that open file. A
+// new file whose filesystem does not keep its owner or its 0600 mode is
 // refused and removed.
 func writeDecryptedOutput(outFile string, decrypted []byte, private bool) error {
-	if writesToDescriptor(outFile) {
-		return writeToDescriptor(outFile, decrypted)
-	}
 	if !private {
 		return openAndWrite(outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666, decrypted)
 	}
@@ -166,10 +176,13 @@ func writeDecryptedOutput(outFile string, decrypted []byte, private bool) error 
 	regular, err := checkDecryptOutput(target, outFile, created)
 	if err != nil {
 		target.Close()
-		if created {
-			os.Remove(outFile)
+		if !created {
+			return err
 		}
-		return err
+		if rerr := os.Remove(outFile); rerr != nil {
+			return fmt.Errorf("%w; decrypt could not remove it: %v", err, rerr)
+		}
+		return fmt.Errorf("%w; decrypt removed it", err)
 	}
 	if regular {
 		err = target.Truncate(0)
@@ -207,11 +220,20 @@ func checkDecryptOutput(target *os.File, outFile string, created bool) (regular 
 		return false, err
 	}
 	mode := info.Mode()
-	if mode&os.ModeCharDevice != 0 {
+	if mode&os.ModeCharDevice != 0 && isNullDevice(info) {
 		return false, nil
 	}
 	if !mode.IsRegular() {
 		return false, notRegularFileError(outFile)
+	}
+	if created {
+		if owner, ok := fileOwner(info); ok && owner != geteuid() {
+			return false, fmt.Errorf("%s, which decrypt just created, belongs to user %d instead of you, so its filesystem does not keep file owners and --private cannot keep it private", outFile, owner)
+		}
+		if perm := mode.Perm(); hasUnixPermissions && perm&0o077 != 0 {
+			return false, fmt.Errorf("%s, which decrypt just created, has mode %#o instead of 0600, so its filesystem does not keep Unix permissions and --private cannot keep it private", outFile, perm)
+		}
+		return true, nil
 	}
 	if owner, ok := fileOwner(info); ok && owner != geteuid() {
 		return false, fmt.Errorf("%s belongs to another user; decrypt will not write secrets into a file someone else controls, even when run as root", outFile)
@@ -220,18 +242,21 @@ func checkDecryptOutput(target *os.File, outFile string, created bool) (regular 
 		return false, fmt.Errorf("%s has other hard links (other names for the same file), which would also receive the secrets; delete it, then run decrypt again", outFile)
 	}
 	if perm := mode.Perm(); hasUnixPermissions && perm&0o077 != 0 {
-		if created {
-			return false, fmt.Errorf("%s was created with mode %#o instead of 0600, so its filesystem does not keep Unix permissions; decrypt removed it, since --private cannot keep a file private there", outFile, perm)
-		}
 		return false, fmt.Errorf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, perm)
 	}
 	return true, nil
 }
 
 // notRegularFileError returns the error for an outFile that is neither a
-// regular file nor a character device.
+// regular file nor /dev/null.
 func notRegularFileError(outFile string) error {
-	return fmt.Errorf("%s is not a regular file; decrypt writes secrets only to a regular file, a device such as /dev/null, or /dev/stdout", outFile)
+	return fmt.Errorf("%s is not a regular file; decrypt --private writes secrets only to a regular file or %s", outFile, os.DevNull)
+}
+
+// isNullDevice reports whether info describes the null device, /dev/null.
+func isNullDevice(info os.FileInfo) bool {
+	null, err := os.Stat(os.DevNull)
+	return err == nil && os.SameFile(info, null)
 }
 
 // keygenOptions are the settings for keygenAction, one field per keygen flag.
@@ -259,7 +284,7 @@ type keygenOptions struct {
 // opts.kmsKeyID is empty, if opts.force is set without opts.outFile, or if
 // opts.outFile already exists and opts.force is not set. A file descriptor
 // path, or a character device such as /dev/null, is not refused as an
-// existing file.
+// existing file, but a descriptor path whose descriptor is not open is.
 func keygenAction(args []string, opts keygenOptions) error {
 	if len(args) > 0 {
 		return fmt.Errorf("keygen does not take a file name, but got %q; to write to a file, use -o <file>", args)
@@ -275,34 +300,34 @@ func keygenAction(args []string, opts keygenOptions) error {
 	}
 
 	outFile := opts.outFile
-	descriptor := outFile != "" && writesToDescriptor(outFile)
+	var descriptorOut *os.File
+	if outFile != "" && writesToDescriptor(outFile) {
+		var err error
+		if descriptorOut, err = openDescriptorOutput(outFile); err != nil {
+			return err
+		}
+	}
 	// Refuse an existing output file before calling KMS, so a refusal
 	// generates no key. writeKeygenOutput checks again on the file it opens,
 	// since the path can change while KMS is called.
-	if outFile != "" && !descriptor && !opts.force {
+	if outFile != "" && descriptorOut == nil && !opts.force {
 		if _, err := os.Lstat(outFile); err == nil && !isCharDevice(outFile) {
 			return existingKeygenOutputError(outFile)
 		}
 	}
 
 	ejsonKmsKeys, err := generateKeys(opts.kmsKeyID, opts.awsRegion)
-	if err != nil {
-		return err
+	if err == nil {
+		var ejsonFile []byte
+		ejsonFile, err = json.MarshalIndent(ejsonKmsKeys, "", "  ")
+		ejsonFile = append(ejsonFile, '\n')
+		if err == nil {
+			err = writeKeygenResult(outFile, descriptorOut, ejsonFile, opts.force)
+			descriptorOut = nil
+		}
 	}
-
-	ejsonFile, err := json.MarshalIndent(ejsonKmsKeys, "", "  ")
-	if err != nil {
-		return err
-	}
-	ejsonFile = append(ejsonFile, '\n')
-
-	switch {
-	case outFile == "":
-		_, err = os.Stdout.Write(ejsonFile)
-	case descriptor:
-		err = writeToDescriptor(outFile, ejsonFile)
-	default:
-		err = writeKeygenOutput(outFile, ejsonFile, opts.force)
+	if descriptorOut != nil {
+		descriptorOut.Close()
 	}
 	if err != nil {
 		return err
@@ -313,6 +338,22 @@ func keygenAction(args []string, opts keygenOptions) error {
 		fmt.Fprintln(os.Stderr, "Private Key:", ejsonKmsKeys.PrivateKey)
 	}
 	return nil
+}
+
+// writeKeygenResult writes a new EJSON file's contents to stdout when
+// outFile is empty, to descriptorOut when it is set, or else to outFile. It
+// closes descriptorOut.
+func writeKeygenResult(outFile string, descriptorOut *os.File, ejsonFile []byte, force bool) error {
+	var err error
+	switch {
+	case outFile == "":
+		_, err = os.Stdout.Write(ejsonFile)
+	case descriptorOut != nil:
+		err = writeAndClose(descriptorOut, ejsonFile)
+	default:
+		err = writeKeygenOutput(outFile, ejsonFile, force)
+	}
+	return err
 }
 
 // writeKeygenOutput writes a new EJSON file's contents to outFile. Unless
@@ -340,46 +381,69 @@ func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 
 // writesToDescriptor reports whether path is one of the special paths that
 // stand for an open file descriptor, such as /dev/stdout or /dev/fd/3,
-// rather than a file on disk. Only these exact spellings count: a path
-// below one, such as /dev/fd/3/secrets.ejson or /dev/fd/3/../4, can reach a
-// file on disk. The descriptor itself may lead to a regular file, as when
-// stdout is redirected to one.
+// rather than a file on disk. The descriptor itself may lead to a regular
+// file, as when stdout is redirected to one.
 func writesToDescriptor(path string) bool {
 	_, ok := descriptorNumber(path)
 	return ok
 }
 
-// descriptorNumber returns the number of the file descriptor path stands
-// for, if writesToDescriptor accepts it: 1 for /dev/stdout, 2 for
-// /dev/stderr, and N for /dev/fd/N or /proc/self/fd/N.
+// descriptorNumber returns the number of the file descriptor that path
+// stands for: 0 for /dev/stdin, 1 for /dev/stdout, 2 for /dev/stderr, and N
+// for /dev/fd/N or /proc/self/fd/N. Repeated slashes and "." segments are
+// ignored, as the system ignores them, so /dev//fd/./1 is descriptor 1. ok
+// is false for any other path, including one with a ".." segment or a
+// trailing slash, such as /dev/fd/3/../4, which can reach a file on disk,
+// and for an N with leading zeros or too large for a descriptor.
 func descriptorNumber(path string) (fd int, ok bool) {
-	switch path {
+	if !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") || strings.HasSuffix(path, "/.") {
+		return 0, false
+	}
+	var segments []string
+	for _, segment := range strings.Split(path, "/") {
+		switch segment {
+		case "", ".":
+			continue
+		case "..":
+			return 0, false
+		}
+		segments = append(segments, segment)
+	}
+	clean := "/" + strings.Join(segments, "/")
+	switch clean {
+	case "/dev/stdin":
+		return 0, true
 	case "/dev/stdout":
 		return 1, true
 	case "/dev/stderr":
 		return 2, true
 	}
 	for _, prefix := range []string{"/dev/fd/", "/proc/self/fd/"} {
-		if number, found := strings.CutPrefix(path, prefix); found && isDigits(number) {
-			fd, err := strconv.Atoi(number)
-			return fd, err == nil
+		number, found := strings.CutPrefix(clean, prefix)
+		if !found || !isDigits(number) || (len(number) > 1 && number[0] == '0') {
+			continue
 		}
+		n, err := strconv.ParseInt(number, 10, 32)
+		return int(n), err == nil
 	}
 	return 0, false
 }
 
-// writeToDescriptor writes contents to the open file descriptor that path
-// stands for, through a duplicate of it. The write goes where the descriptor
+// openDescriptorOutput returns a duplicate of the open file descriptor that
+// path stands for, to write output to. Call it before calling KMS: until
+// then, the number can only refer to a descriptor ejsonkms was started with,
+// never to a connection it opens itself. Writes go where the descriptor
 // already points, at its current offset. If the descriptor was opened to
-// append, as with ">> file", the write appends, and the file is never
-// truncated.
-func writeToDescriptor(path string, contents []byte) error {
+// append, as with ">> file", writes append, and the file is never truncated.
+func openDescriptorOutput(path string) (*os.File, error) {
 	fd, _ := descriptorNumber(path)
-	target, err := duplicateDescriptor(fd, path)
-	if err != nil {
-		return err
-	}
-	_, err = target.Write(contents)
+	return duplicateDescriptor(fd, path)
+}
+
+// writeAndClose writes contents to target and closes it, returning the first
+// error from either.
+func writeAndClose(target *os.File, contents []byte) error {
+	_, err := target.Write(contents)
 	if cerr := target.Close(); err == nil {
 		err = cerr
 	}
@@ -485,8 +549,8 @@ func envAction(args []string, opts envOptions) error {
 }
 
 // errorRecordingWriter passes writes to w and keeps the first error, for
-// writers such as ejson2env's export functions that do not return one. Once
-// a write fails, later writes are dropped.
+// callers such as ejson2env's export functions, which ignore write errors.
+// Once a write fails, later writes are dropped.
 type errorRecordingWriter struct {
 	w   io.Writer
 	err error
