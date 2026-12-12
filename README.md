@@ -65,13 +65,15 @@ $ ejsonkms decrypt secrets.ejson
 
 To save the decrypted secrets to a file, use `-o`, as in `ejsonkms decrypt -o secrets.json secrets.ejson`. A new file gets your usual permissions, set by your umask, and those usually let other users on the machine read it. An existing file keeps its permissions.
 
-To keep the file private, add `--private`. On Unix-like systems:
+To keep the file private, add `--private`. It needs `-o` to name a file, not `/dev/stdout` or another file descriptor. On Unix-like systems:
 
-- a new file is readable only by you;
-- an existing file is written in place only if no one else can access it, and keeps its owner and group;
-- decrypt refuses a symbolic link, a named pipe, another user's file (unless run as root), or a file its group or other users can access, without writing anything.
+- a new file is created readable only by you;
+- an existing file is written in place, keeping its owner and group, only if its permissions give no one else access;
+- decrypt refuses, without writing anything, a symbolic link, a named pipe, a file with other hard links, another user's file (even when run as root), or a file its group or other users can access.
 
-With `--private`, decrypt refuses a file others can access because one of them may already have it open, and an open file stays readable even if its permissions are tightened later. Delete the file and run decrypt again. A setup that shares the file through its group can run `rm -f secrets.json && ejsonkms decrypt --private -o secrets.json secrets.ejson && chmod g+r secrets.json`.
+decrypt checks only the file's permission bits, not access control lists (ACLs). A file can still be readable through an ACL, for example on macOS when its directory passes one on to new files. On Windows, `--private` checks nothing.
+
+With `--private`, decrypt refuses a file others can access because one of them may already have it open, and an open file stays readable even if its permissions are tightened later. So `chmod 600` does not make such a file safe: delete the file and run decrypt again. A setup that shares the file through its group can run `rm -f secrets.json && ejsonkms decrypt --private -o secrets.json secrets.ejson && chmod g+r secrets.json`.
 
 Exporting shell variables (from [ejson2env](https://github.com/Shopify/ejson2env)):
 

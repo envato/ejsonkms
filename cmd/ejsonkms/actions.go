@@ -66,8 +66,9 @@ type decryptOptions struct {
 
 // decryptAction runs the decrypt command: it decrypts the EJSON file named by
 // args[0] and writes the result to opts.outFile or stdout. Before calling
-// KMS, it returns an error if args does not name exactly one file, or if
-// opts.outFile is the file being decrypted.
+// KMS, it returns an error if args does not name exactly one file, if
+// opts.outFile starts with "-" or is the file being decrypted, or if
+// opts.private is set without an opts.outFile it can check.
 func decryptAction(args []string, opts decryptOptions) error {
 	if len(args) < 1 || args[0] == "" {
 		return errors.New("decrypt needs the EJSON file to read, as in: ejsonkms decrypt secrets.ejson")
@@ -78,6 +79,15 @@ func decryptAction(args []string, opts decryptOptions) error {
 	ejsonFilePath := args[0]
 	outFile := opts.outFile
 
+	if err := checkOutFileName(outFile); err != nil {
+		return err
+	}
+	if opts.private && outFile == "" {
+		return errors.New("--private has no effect without -o; to keep the decrypted secrets private, name the file with -o")
+	}
+	if opts.private && writesToDescriptor(outFile) {
+		return fmt.Errorf("--private cannot check %s, which is an open file descriptor rather than a file; name the file with -o instead", outFile)
+	}
 	if outFile != "" && sameFile(ejsonFilePath, outFile) {
 		return fmt.Errorf("%s is the file being decrypted; writing to it would replace the encrypted secrets with plaintext", outFile)
 	}
@@ -92,6 +102,15 @@ func decryptAction(args []string, opts decryptOptions) error {
 		return err
 	}
 	return writeDecryptedOutput(outFile, decrypted, opts.private)
+}
+
+// checkOutFileName refuses an -o value that starts with "-", which is more
+// likely a flag that -o took as its value than a file name.
+func checkOutFileName(outFile string) error {
+	if strings.HasPrefix(outFile, "-") {
+		return fmt.Errorf("the -o value %q starts with \"-\", so it may be a flag; to write to a file with that name, use ./%s", outFile, outFile)
+	}
+	return nil
 }
 
 // sameFile reports whether paths a and b both exist and name the same file,
@@ -121,12 +140,15 @@ var geteuid = os.Geteuid
 //
 // With private, on Unix-like systems, a new file is created readable only
 // by its owner, and an existing regular file is written in place, keeping
-// its owner and group. The path is refused, before anything is written, if
-// it is a symbolic link; a named pipe or any other file that is neither a
-// regular file nor a character device such as /dev/null; a file owned by
-// another user, unless running as root; or a file its group or other users
-// can access, since they may already have it open and would see the secrets
-// through that open file.
+// its owner and group. Only the file's mode bits are checked, not access
+// control lists. The path is refused, before anything is written, if it is
+// a symbolic link; a named pipe or any other file that is neither a regular
+// file nor a character device such as /dev/null; a file with other hard
+// links, which would also receive the secrets; a file owned by another user,
+// even when running as root; or a file its group or other users can access,
+// since they may already have it open and would see the secrets through that
+// open file. A new file whose filesystem does not keep its 0600 mode is
+// refused and removed.
 func writeDecryptedOutput(outFile string, decrypted []byte, private bool) error {
 	if writesToDescriptor(outFile) {
 		return openAndWrite(outFile, os.O_WRONLY|os.O_TRUNC, 0, decrypted)
@@ -135,12 +157,19 @@ func writeDecryptedOutput(outFile string, decrypted []byte, private bool) error 
 		return openAndWrite(outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666, decrypted)
 	}
 
-	target, err := openDecryptOutput(outFile)
+	target, created, err := openDecryptOutput(outFile)
 	if err != nil {
 		return err
 	}
-	regular, err := checkDecryptOutput(target, outFile)
-	if err == nil && regular {
+	regular, err := checkDecryptOutput(target, outFile, created)
+	if err != nil {
+		target.Close()
+		if created {
+			os.Remove(outFile)
+		}
+		return err
+	}
+	if regular {
 		err = target.Truncate(0)
 	}
 	if err == nil {
@@ -168,8 +197,9 @@ func openAndWrite(path string, flag int, perm os.FileMode, contents []byte) erro
 
 // checkDecryptOutput checks that target, opened at outFile, is somewhere
 // decrypt may write secrets, and reports whether it is a regular file, which
-// needs truncating before the secrets are written.
-func checkDecryptOutput(target *os.File, outFile string) (regular bool, err error) {
+// needs truncating before the secrets are written. created says whether
+// decrypt has just created target.
+func checkDecryptOutput(target *os.File, outFile string, created bool) (regular bool, err error) {
 	info, err := target.Stat()
 	if err != nil {
 		return false, err
@@ -181,10 +211,16 @@ func checkDecryptOutput(target *os.File, outFile string) (regular bool, err erro
 	if !mode.IsRegular() {
 		return false, notRegularFileError(outFile)
 	}
-	if owner, ok := fileOwner(info); ok && owner != geteuid() && geteuid() != 0 {
-		return false, fmt.Errorf("%s belongs to another user; decrypt will not write secrets into a file someone else controls", outFile)
+	if owner, ok := fileOwner(info); ok && owner != geteuid() {
+		return false, fmt.Errorf("%s belongs to another user; decrypt will not write secrets into a file someone else controls, even when run as root", outFile)
+	}
+	if links, ok := fileLinks(info); ok && links > 1 {
+		return false, fmt.Errorf("%s has other hard links, which would also receive the secrets; delete it, then run decrypt again", outFile)
 	}
 	if perm := mode.Perm(); hasUnixPermissions && perm&0o077 != 0 {
+		if created {
+			return false, fmt.Errorf("%s was created with mode %#o instead of 0600, so its filesystem does not keep Unix permissions; decrypt --private cannot keep a file private there", outFile, perm)
+		}
 		return false, fmt.Errorf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, perm)
 	}
 	return true, nil
@@ -231,6 +267,9 @@ func keygenAction(args []string, opts keygenOptions) error {
 	}
 	if opts.force && opts.outFile == "" {
 		return errors.New("--force has no effect without -o")
+	}
+	if err := checkOutFileName(opts.outFile); err != nil {
+		return err
 	}
 
 	outFile := opts.outFile

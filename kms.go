@@ -31,8 +31,9 @@ var credentialsTimeout = 2 * time.Minute
 // hanging it.
 var kmsTimeout = 30 * time.Second
 
-// connectKMS returns a KMS client for awsRegion whose credentials are already
-// fetched, so the KMS request that follows is not slowed by fetching them.
+// connectKMS returns a KMS client for awsRegion with its credentials already
+// fetched, within credentialsTimeout, so the time they take does not count
+// against the KMS request's kmsTimeout.
 func connectKMS(awsRegion string) (kmsAPI, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), credentialsTimeout)
 	defer cancel()
