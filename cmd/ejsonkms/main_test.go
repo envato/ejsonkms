@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Shopify/ejson"
 )
 
 // runMainEnv is the environment variable that makes the test binary run as
@@ -44,6 +46,28 @@ func TestExitStatus(t *testing.T) {
 		stdout, _, code := runMain(t, "--version")
 		if code != 0 || !strings.Contains(stdout, "ejsonkms version") {
 			t.Errorf("exit code %d, stdout %q; want 0 and the version", code, stdout)
+		}
+	})
+
+	t.Run("exits 0 when a command that needs no KMS succeeds", func(t *testing.T) {
+		pub, _, err := ejson.GenerateKeypair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := filepath.Join(t.TempDir(), "secrets.ejson")
+		if err := os.WriteFile(plain, []byte(`{"_public_key":"`+pub+`","environment":{"my_secret":"secret123"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stdout, stderr, code := runMain(t, "encrypt", plain)
+		if code != 0 || !strings.HasPrefix(stdout, "Wrote ") {
+			t.Errorf("exit code %d, stdout %q, stderr %q; want 0 and Wrote", code, stdout, stderr)
+		}
+	})
+
+	t.Run("exits 1 with an Error: message for an unknown flag", func(t *testing.T) {
+		_, stderr, code := runMain(t, "decrypt", "--bogus", ejsonFile)
+		if code != 1 || !strings.HasPrefix(stderr, "Error: ") {
+			t.Errorf("exit code %d, stderr %q; want 1 and stderr starting with Error:", code, stderr)
 		}
 	})
 
@@ -169,6 +193,17 @@ func TestDecryptFlags(t *testing.T) {
 			t.Errorf("options = %+v, want %+v", opts, want)
 		}
 	})
+
+	t.Run("the region falls back to AWS_DEFAULT_REGION, with AWS_REGION taking precedence", func(t *testing.T) {
+		t.Setenv("AWS_DEFAULT_REGION", "ap-northeast-1")
+		if _, opts := runDecrypt(t, "secrets.ejson"); opts.awsRegion != "ap-northeast-1" {
+			t.Errorf("awsRegion = %q, want ap-northeast-1", opts.awsRegion)
+		}
+		t.Setenv("AWS_REGION", "eu-west-1")
+		if _, opts := runDecrypt(t, "secrets.ejson"); opts.awsRegion != "eu-west-1" {
+			t.Errorf("awsRegion = %q, want eu-west-1", opts.awsRegion)
+		}
+	})
 }
 
 func TestEnvFlags(t *testing.T) {
@@ -182,6 +217,12 @@ func TestEnvFlags(t *testing.T) {
 		}
 		if !reflect.DeepEqual(args, []string{"secrets.ejson"}) {
 			t.Errorf("args = %q, want [secrets.ejson]", args)
+		}
+	})
+
+	t.Run("--quiet sets quiet, as -q does", func(t *testing.T) {
+		if _, opts := runEnv(t, "--quiet", "secrets.ejson"); !opts.quiet {
+			t.Errorf("quiet = false, want true")
 		}
 	})
 

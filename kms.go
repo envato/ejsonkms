@@ -8,6 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/processcreds"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 )
 
@@ -22,13 +23,13 @@ var kmsClientFactory = newKmsClient
 
 // credentialsTimeout is how long loading the AWS config and fetching
 // credentials may take before a KMS call. It is longer than the AWS SDK's own
-// one-minute limit on a credential_process helper, so a helper that waits for
-// someone to approve a sign-in is stopped by the SDK rather than left running.
-var credentialsTimeout = 2 * time.Minute
+// limit on a credential_process helper, so a helper that waits for someone to
+// approve a sign-in is stopped by the SDK rather than left running.
+var credentialsTimeout = processcreds.DefaultTimeout + time.Minute
 
 // kmsTimeout is how long each KMS request may take after credentials are
-// fetched. An endpoint that stops responding then fails the command instead of
-// hanging it.
+// fetched, so the command fails, rather than hangs, when a KMS endpoint stops
+// responding.
 var kmsTimeout = 30 * time.Second
 
 // connectKMS returns a KMS client for awsRegion with its credentials already
@@ -76,7 +77,7 @@ func kmsCallError(ctx context.Context, action string, err error) error {
 	return fmt.Errorf("unable to %s private key: %w", action, err)
 }
 
-// plainDuration writes d in words, as in "2 minutes" or "30 seconds", for an
+// plainDuration returns d in words, as in "2 minutes" or "30 seconds", for an
 // error message. A duration that isn't a whole number of seconds keeps Go's
 // format, as in "20ms".
 func plainDuration(d time.Duration) string {

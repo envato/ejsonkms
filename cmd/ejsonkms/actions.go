@@ -23,9 +23,9 @@ var (
 	decryptFile  = ejsonkms.Decrypt
 )
 
-// decryptEjsonFile decrypts the EJSON file at path, for decrypt and env. For
-// a file with no _private_key_enc field, the error also says how to create a
-// file that has one.
+// decryptEjsonFile decrypts the EJSON file at path. For a file with no
+// _private_key_enc field, the error also says how to create a file that has
+// one.
 func decryptEjsonFile(path, awsRegion string) ([]byte, error) {
 	decrypted, err := decryptFile(path, awsRegion)
 	if errors.Is(err, ejsonkms.ErrMissingPrivateKeyEnc) {
@@ -401,7 +401,7 @@ func isDigits(s string) bool {
 }
 
 // isCharDevice reports whether path leads to a character device such as
-// /dev/null, which keygen writes to without refusing it as an existing file.
+// /dev/null.
 func isCharDevice(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
@@ -410,9 +410,8 @@ func isCharDevice(path string) bool {
 // openExistingDevice opens the existing file at outFile for keygen to write
 // to, without truncating it, and returns it only if it is a character
 // device. Any other file, or a symbolic link whose target doesn't exist, is
-// refused as an existing file and left untouched. Because it checks the file
-// it opened rather than the path, a path replaced after an earlier check is
-// still refused.
+// refused as an existing file and left untouched. A path replaced with
+// another file after an earlier check is still refused.
 func openExistingDevice(outFile string) (*os.File, error) {
 	target, err := os.OpenFile(outFile, os.O_WRONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {

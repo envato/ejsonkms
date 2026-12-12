@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/envato/ejsonkms"
 	"github.com/kami-zh/go-capturer"
@@ -26,7 +27,16 @@ func TestDecryptActionToNamedPipe(t *testing.T) {
 		So(syscall.Mkfifo(pipe, 0o600), ShouldBeNil)
 
 		Convey("refuses it without waiting for a reader", func() {
-			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: pipe, private: true})
+			done := make(chan error, 1)
+			go func() {
+				done <- decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: pipe, private: true})
+			}()
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("decrypt waited for a reader on the named pipe")
+			}
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, pipe+" is not a regular file")
 		})
@@ -43,6 +53,29 @@ func TestDecryptActionToNamedPipe(t *testing.T) {
 			buf := make([]byte, 64)
 			n, _ := reader.Read(buf)
 			So(n, ShouldEqual, 0)
+		})
+	})
+}
+
+func TestDecryptActionPrivateNewFile(t *testing.T) {
+	Convey("decryptAction with private and no file at the output path, under umask 0", t, func() {
+		fake, restore := setupFakeLibrary()
+		defer restore()
+		umask := syscall.Umask(0)
+		defer syscall.Umask(umask)
+
+		path := writeEjsonFile(t, map[string]any{"_public_key": "a"})
+		outFile := filepath.Join(t.TempDir(), "decrypted.json")
+		err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
+
+		Convey("creates the file with mode 0600, readable only by its owner", func() {
+			So(err, ShouldBeNil)
+			contents, readErr := os.ReadFile(outFile)
+			So(readErr, ShouldBeNil)
+			So(string(contents), ShouldEqual, string(fake.decrypted))
+			info, statErr := os.Stat(outFile)
+			So(statErr, ShouldBeNil)
+			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
 		})
 	})
 }
