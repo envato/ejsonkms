@@ -11,8 +11,9 @@ import (
 
 // openDecryptOutput opens path for decrypt --private -o to write to,
 // creating it if it does not exist, and reports whether it created it.
-// Windows has no Unix permission bits or symbolic link flag to apply, so a
-// new file's access is whatever its directory gives it.
+// Windows has no Unix permission bits to apply, so a new file's access is
+// whatever its directory gives it, and no flag to refuse a symbolic link, so
+// a link at path is followed.
 func openDecryptOutput(path string) (target *os.File, created bool, err error) {
 	target, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
@@ -33,8 +34,8 @@ func fileOwner(os.FileInfo) (uid int, ok bool) {
 	return 0, false
 }
 
-// fileLinks reports no link count, which these checks do not read on
-// Windows.
+// fileLinks reports no link count: on Windows, os.FileInfo does not carry
+// one, so decrypt --private does not check for other hard links.
 func fileLinks(os.FileInfo) (links uint64, ok bool) {
 	return 0, false
 }

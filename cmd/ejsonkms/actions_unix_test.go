@@ -174,7 +174,7 @@ func TestCheckDecryptOutputNewFileWithoutPrivateMode(t *testing.T) {
 
 		Convey("says the filesystem does not keep Unix permissions, rather than asking for the file to be deleted", func() {
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldEqual, path+" was created with mode 0755 instead of 0600, so its filesystem does not keep Unix permissions; decrypt removed it, since --private cannot keep a file private there")
+			So(err.Error(), ShouldEqual, path+", which decrypt just created, has mode 0755 instead of 0600, so its filesystem does not keep Unix permissions and --private cannot keep it private")
 		})
 	})
 }
@@ -207,6 +207,18 @@ func TestDescriptorOutputAppends(t *testing.T) {
 			So(string(contents), ShouldEndWith, "}\nmore\n")
 		})
 
+		Convey("keygen adds to the file when the descriptor path is spelled with extra slashes or . segments", func() {
+			number := strings.TrimPrefix(descriptorPath, "/dev/fd/")
+			var err error
+			capturer.CaptureStdout(func() {
+				err = keygenAction(nil, keygenOptions{kmsKeyID: "alias/test", outFile: "/dev//fd/./" + number})
+			})
+			So(err, ShouldBeNil)
+			contents, err := os.ReadFile(backingPath)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldStartWith, "existing secrets\n{")
+		})
+
 		Convey("decrypt adds to the file, without truncating it", func() {
 			path := writeEjsonFile(t, map[string]any{"_public_key": strings.Repeat("a", 64)})
 			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: descriptorPath}), ShouldBeNil)
@@ -214,6 +226,66 @@ func TestDescriptorOutputAppends(t *testing.T) {
 			contents, err := os.ReadFile(backingPath)
 			So(err, ShouldBeNil)
 			So(string(contents), ShouldStartWith, "existing secrets\n{")
+		})
+	})
+}
+
+func TestDescriptorOutputNotOpen(t *testing.T) {
+	Convey("an -o descriptor path whose descriptor is not open", t, func() {
+		fake, restore := setupFakeLibrary()
+		defer restore()
+
+		closed, err := os.Create(filepath.Join(t.TempDir(), "closed"))
+		So(err, ShouldBeNil)
+		descriptorPath := fmt.Sprintf("/dev/fd/%d", closed.Fd())
+		So(closed.Close(), ShouldBeNil)
+		path := writeEjsonFile(t, map[string]any{"_public_key": "a"})
+
+		Convey("is refused before decrypt calls KMS", func() {
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: descriptorPath})
+			So(err, ShouldNotBeNil)
+			So(fake.decryptCalls, ShouldBeEmpty)
+		})
+
+		Convey("is refused before keygen calls KMS", func() {
+			err := keygenAction(nil, keygenOptions{kmsKeyID: "alias/test", outFile: descriptorPath})
+			So(err, ShouldNotBeNil)
+			So(fake.keygenCalls, ShouldBeEmpty)
+		})
+	})
+}
+
+func TestDecryptActionPrivateDevices(t *testing.T) {
+	Convey("decryptAction with private to a device", t, func() {
+		_, restore := setupFakeLibrary()
+		defer restore()
+		path := writeEjsonFile(t, map[string]any{"_public_key": "a"})
+
+		Convey("refuses a device other than /dev/null", func() {
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: "/dev/zero", private: true})
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldEqual, "/dev/zero is not a regular file; decrypt --private writes secrets only to a regular file or /dev/null")
+		})
+	})
+}
+
+func TestDecryptActionPrivateNewFileOwnedByAnotherUser(t *testing.T) {
+	Convey("decryptAction with private, when the file it creates turns out to belong to another user", t, func() {
+		_, restore := setupFakeLibrary()
+		defer restore()
+		original := geteuid
+		defer func() { geteuid = original }()
+		geteuid = func() int { return os.Geteuid() + 1 }
+
+		path := writeEjsonFile(t, map[string]any{"_public_key": "a"})
+		outFile := filepath.Join(t.TempDir(), "decrypted.json")
+		err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
+
+		Convey("says the filesystem does not keep owners, and removes the file", func() {
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldEqual, fmt.Sprintf("%s, which decrypt just created, belongs to user %d instead of you, so its filesystem does not keep file owners and --private cannot keep it private; decrypt removed it", outFile, os.Geteuid()))
+			_, statErr := os.Lstat(outFile)
+			So(os.IsNotExist(statErr), ShouldBeTrue)
 		})
 	})
 }

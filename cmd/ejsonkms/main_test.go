@@ -14,7 +14,7 @@ import (
 )
 
 // runMainEnv is the environment variable that makes the test binary run as
-// the ejsonkms command; see TestMain.
+// the ejsonkms command.
 const runMainEnv = "EJSONKMS_TEST_RUN_MAIN"
 
 // runMain runs the ejsonkms command with args in a new process, where every

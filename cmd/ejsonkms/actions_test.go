@@ -657,16 +657,33 @@ func TestEnvAction(t *testing.T) {
 	})
 }
 
-func TestWritesToDescriptor(t *testing.T) {
-	Convey("writesToDescriptor", t, func() {
-		Convey("accepts paths that stand for a file descriptor", func() {
-			for _, path := range []string{"/dev/stdout", "/dev/stderr", "/dev/fd/3", "/proc/self/fd/12"} {
-				So(writesToDescriptor(path), ShouldBeTrue)
+func TestDescriptorNumber(t *testing.T) {
+	Convey("descriptorNumber", t, func() {
+		Convey("returns the descriptor a path stands for, however its slashes and . segments are written", func() {
+			for path, want := range map[string]int{
+				"/dev/stdin":        0,
+				"/dev/stdout":       1,
+				"/dev/stderr":       2,
+				"/dev/fd/3":         3,
+				"/proc/self/fd/12":  12,
+				"/dev//fd/1":        1,
+				"/dev/fd/./1":       1,
+				"//dev/./stdout":    1,
+				"/proc/self/fd/./0": 0,
+			} {
+				fd, ok := descriptorNumber(path)
+				So(ok, ShouldBeTrue)
+				So(fd, ShouldEqual, want)
 			}
 		})
 
-		Convey("rejects other paths, including paths that reach a file through a descriptor's directory", func() {
-			for _, path := range []string{"/dev/fd/3/secrets.ejson", "/proc/self/fd/3/secrets.ejson", "/dev/fd/3/../4", "/dev/fd/3/", "/dev/fd/", "/dev/fd/x", "/dev/null", "secrets.json"} {
+		Convey("rejects other paths, including ones that reach a file through a descriptor's directory, and numbers no descriptor can have", func() {
+			for _, path := range []string{
+				"/dev/fd/3/secrets.ejson", "/proc/self/fd/3/secrets.ejson", "/dev/fd/3/../4", "/dev/fd/3/", "/dev/fd/3/.",
+				"/dev/fd/", "/dev/fd/x", "/dev/fd/01", "/dev/fd/4294967297", "/dev/stdout/", "/dev/null", "dev/fd/1", "secrets.json",
+			} {
+				_, ok := descriptorNumber(path)
+				So(ok, ShouldBeFalse)
 				So(writesToDescriptor(path), ShouldBeFalse)
 			}
 		})
