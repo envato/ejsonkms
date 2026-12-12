@@ -118,7 +118,7 @@ func TestEncryptAction(t *testing.T) {
 		Convey("rejects a call with no file", func() {
 			err := encryptAction(nil)
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldEqual, "at least one file path must be given")
+			So(err.Error(), ShouldEqual, "encrypt needs at least one EJSON file, as in: ejsonkms encrypt secrets.ejson")
 		})
 
 		Convey("encrypts every file given and reports each one", func() {
@@ -154,9 +154,18 @@ func TestDecryptAction(t *testing.T) {
 		outFile := filepath.Join(t.TempDir(), "decrypted.json")
 
 		Convey("rejects a call without exactly one file", func() {
-			So(decryptAction(nil, decryptOptions{awsRegion: "us-east-1"}), ShouldNotBeNil)
-			So(decryptAction([]string{path, path}, decryptOptions{awsRegion: "us-east-1"}), ShouldNotBeNil)
+			err := decryptAction(nil, decryptOptions{awsRegion: "us-east-1"})
+			So(err.Error(), ShouldEqual, "decrypt needs the EJSON file to read, as in: ejsonkms decrypt secrets.ejson")
+			err = decryptAction([]string{path, "other.ejson"}, decryptOptions{awsRegion: "us-east-1"})
+			So(err.Error(), ShouldEqual, `decrypt reads one EJSON file, but got ["`+path+`" "other.ejson"]; put any flags before the file name`)
 			So(fake.decryptCalls, ShouldBeEmpty)
+		})
+
+		Convey("says how to create a file with an encrypted private key when it has none", func() {
+			fake.decryptErr = fmt.Errorf("%s: %w, so it cannot be decrypted with KMS", path, ejsonkms.ErrMissingPrivateKeyEnc)
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1"})
+			So(err.Error(), ShouldEqual, path+": no _private_key_enc field, so it cannot be decrypted with KMS; files created by ejsonkms keygen have this field")
+			So(errors.Is(err, ejsonkms.ErrMissingPrivateKeyEnc), ShouldBeTrue)
 		})
 
 		Convey("decrypts the file in the given region and writes it to stdout", func() {
@@ -542,6 +551,13 @@ func TestEnvAction(t *testing.T) {
 			return stdout, err
 		}
 
+		Convey("says how to create a file with an encrypted private key when it has none", func() {
+			fake.decryptErr = fmt.Errorf("secrets.ejson: %w, so it cannot be decrypted with KMS", ejsonkms.ErrMissingPrivateKeyEnc)
+			stdout, err := env("", false)
+			So(err.Error(), ShouldEndWith, "; files created by ejsonkms keygen have this field")
+			So(stdout, ShouldBeEmpty)
+		})
+
 		Convey("decrypts the file in the given region and prints shell exports", func() {
 			out, err := env(`{"environment":{"my_secret":"secret123"}}`, false)
 			So(err, ShouldBeNil)
@@ -570,7 +586,7 @@ func TestEnvAction(t *testing.T) {
 		Convey("rejects a key that is not a valid shell variable name", func() {
 			out, err := env(`{"environment":{"bad-key":"x"}}`, false)
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "could not load environment from file")
+			So(err.Error(), ShouldContainSubstring, "unable to read the environment section")
 			So(out, ShouldBeEmpty)
 		})
 

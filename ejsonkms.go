@@ -55,15 +55,26 @@ func Keygen(kmsKeyID, awsRegion string) (EjsonKmsKeys, error) {
 // Decrypt decrypts the EJSON file at ejsonFilePath and returns its JSON with
 // every secret in plaintext. It decrypts the file's private key with KMS in
 // awsRegion; an empty awsRegion means the region comes from the AWS
-// environment variables and shared config. For a file with no
-// _private_key_enc field, the error wraps ErrMissingPrivateKeyEnc.
+// environment variables and shared config. Every error names the file. For a
+// file with no _private_key_enc field, the error wraps
+// ErrMissingPrivateKeyEnc.
 func Decrypt(ejsonFilePath, awsRegion string) ([]byte, error) {
 	data, err := os.ReadFile(ejsonFilePath)
 	if err != nil {
+		// The error from os.ReadFile already names the file.
 		return nil, err
 	}
+	decrypted, err := decryptData(data, awsRegion)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", ejsonFilePath, err)
+	}
+	return decrypted, nil
+}
 
-	privateKeyEnc, err := extractPrivateKeyEnc(ejsonFilePath, data)
+// decryptData decrypts the contents of an EJSON file. Decrypt reads the file
+// and adds its name to any error.
+func decryptData(data []byte, awsRegion string) ([]byte, error) {
+	privateKeyEnc, err := extractPrivateKeyEnc(data)
 	if err != nil {
 		return nil, err
 	}
@@ -87,17 +98,16 @@ func Decrypt(ejsonFilePath, awsRegion string) ([]byte, error) {
 var ErrMissingPrivateKeyEnc = errors.New("no _private_key_enc field")
 
 // extractPrivateKeyEnc returns the _private_key_enc field of data, the
-// contents of the EJSON file at ejsonFilePath. The error for a missing field
-// names that file.
-func extractPrivateKeyEnc(ejsonFilePath string, data []byte) (string, error) {
+// contents of an EJSON file.
+func extractPrivateKeyEnc(data []byte) (string, error) {
 	var ejsonKmsKeys EjsonKmsKeys
 
 	if err := json.Unmarshal(data, &ejsonKmsKeys); err != nil {
-		return "", err
+		return "", fmt.Errorf("not valid JSON: %w", err)
 	}
 
 	if len(ejsonKmsKeys.PrivateKeyEnc) == 0 {
-		return "", fmt.Errorf("%s has %w, so it cannot be decrypted with KMS; ejsonkms keygen creates files with this field", ejsonFilePath, ErrMissingPrivateKeyEnc)
+		return "", fmt.Errorf("%w, so it cannot be decrypted with KMS", ErrMissingPrivateKeyEnc)
 	}
 
 	return ejsonKmsKeys.PrivateKeyEnc, nil
