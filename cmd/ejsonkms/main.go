@@ -17,7 +17,20 @@ func fail(err error) {
 	os.Exit(1)
 }
 
+// keygenAction is what the keygen command calls with its parsed flags. It
+// is a variable so that tests can check which flag sets which option.
+var keygenAction = ejsonkms.KeygenAction
+
 func main() {
+	if err := newApp().Run(os.Args); err != nil {
+		fmt.Fprintln(os.Stderr, "Unexpected failure:", err)
+		os.Exit(1)
+	}
+}
+
+// newApp builds the ejsonkms command-line app: its commands, their flags,
+// and the actions they call.
+func newApp() *cli.App {
 	app := cli.NewApp()
 	app.Usage = "manage encrypted secrets using EJSON & AWS KMS"
 	app.Version = version
@@ -82,7 +95,14 @@ func main() {
 				},
 			},
 			Action: func(c *cli.Context) {
-				if err := ejsonkms.KeygenAction(c.Args(), c.String("kms-key-id"), c.String("aws-region"), c.String("o"), c.Bool("print-private-key"), c.Bool("force")); err != nil {
+				err := keygenAction(c.Args(), ejsonkms.KeygenOptions{
+					KMSKeyID:        c.String("kms-key-id"),
+					AWSRegion:       c.String("aws-region"),
+					OutFile:         c.String("o"),
+					PrintPrivateKey: c.Bool("print-private-key"),
+					Force:           c.Bool("force"),
+				})
+				if err != nil {
 					fmt.Fprintln(os.Stderr, "Key generation failed:", err)
 					os.Exit(1)
 				}
@@ -122,9 +142,5 @@ func main() {
 			},
 		},
 	}
-
-	if err := app.Run(os.Args); err != nil {
-		fmt.Fprintln(os.Stderr, "Unexpected failure:", err)
-		os.Exit(1)
-	}
+	return app
 }
