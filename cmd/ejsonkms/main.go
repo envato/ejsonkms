@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/envato/ejsonkms"
 	"github.com/urfave/cli"
 )
 
@@ -17,9 +16,9 @@ func fail(err error) {
 	os.Exit(1)
 }
 
-// keygenAction is what the keygen command calls with its parsed flags. It
+// keygenCommand is what the keygen command calls with its parsed flags. It
 // is a variable so that tests can check which flag sets which option.
-var keygenAction = ejsonkms.KeygenAction
+var keygenCommand = keygenAction
 
 func main() {
 	if err := newApp().Run(os.Args); err != nil {
@@ -41,7 +40,7 @@ func newApp() *cli.App {
 			Name:  "encrypt",
 			Usage: "(re-)encrypt one or more EJSON files",
 			Action: func(c *cli.Context) {
-				if err := ejsonkms.EncryptAction(c.Args()); err != nil {
+				if err := encryptAction(c.Args()); err != nil {
 					fmt.Fprintln(os.Stderr, "Encryption failed:", err)
 					os.Exit(1)
 				}
@@ -62,7 +61,7 @@ func newApp() *cli.App {
 				},
 			},
 			Action: func(c *cli.Context) {
-				if err := ejsonkms.DecryptAction(c.Args(), c.String("aws-region"), c.String("o")); err != nil {
+				if err := decryptAction(c.Args(), c.String("aws-region"), c.String("o")); err != nil {
 					fmt.Fprintln(os.Stderr, "Decryption failed:", err)
 					os.Exit(1)
 				}
@@ -95,12 +94,12 @@ func newApp() *cli.App {
 				},
 			},
 			Action: func(c *cli.Context) {
-				err := keygenAction(c.Args(), ejsonkms.KeygenOptions{
-					KMSKeyID:        c.String("kms-key-id"),
-					AWSRegion:       c.String("aws-region"),
-					OutFile:         c.String("o"),
-					PrintPrivateKey: c.Bool("print-private-key"),
-					Force:           c.Bool("force"),
+				err := keygenCommand(c.Args(), keygenOptions{
+					kmsKeyID:        c.String("kms-key-id"),
+					awsRegion:       c.String("aws-region"),
+					outFile:         c.String("o"),
+					printPrivateKey: c.Bool("print-private-key"),
+					force:           c.Bool("force"),
 				})
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "Key generation failed:", err)
@@ -136,7 +135,7 @@ func newApp() *cli.App {
 					fail(fmt.Errorf("no secrets.ejson filename passed"))
 				}
 
-				if err := ejsonkms.EnvAction(filename, awsRegion, quiet); nil != err {
+				if err := envAction(filename, awsRegion, quiet); nil != err {
 					fail(err)
 				}
 			},

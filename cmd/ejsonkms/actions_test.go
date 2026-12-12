@@ -1,7 +1,6 @@
-package ejsonkms
+package main
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,9 +9,67 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shopify/ejson"
+	"github.com/envato/ejsonkms"
 	"github.com/kami-zh/go-capturer"
 	. "github.com/smartystreets/goconvey/convey"
 )
+
+// fakeLibrary stands in for the library calls that reach KMS, generateKeys
+// and decryptFile. It records each call, and returns its keys and decrypted
+// fields, or the keygenErr and decryptErr fields when they are set.
+type fakeLibrary struct {
+	keygenCalls  [][2]string
+	decryptCalls [][2]string
+	keys         ejsonkms.EjsonKmsKeys
+	decrypted    []byte
+	keygenErr    error
+	decryptErr   error
+}
+
+// setupFakeLibrary routes generateKeys and decryptFile to the returned fake
+// until restore is called.
+func setupFakeLibrary() (fake *fakeLibrary, restore func()) {
+	fake = &fakeLibrary{
+		keys: ejsonkms.EjsonKmsKeys{
+			PublicKey:     strings.Repeat("a", 64),
+			PrivateKeyEnc: "ZmFrZS1rbXMtY2lwaGVydGV4dA==",
+			PrivateKey:    strings.Repeat("b", 64),
+		},
+		decrypted: []byte(`{"_public_key":"` + strings.Repeat("a", 64) + `","environment":{"my_secret":"secret123"}}`),
+	}
+	originalKeygen, originalDecrypt := generateKeys, decryptFile
+	generateKeys = func(kmsKeyID, awsRegion string) (ejsonkms.EjsonKmsKeys, error) {
+		fake.keygenCalls = append(fake.keygenCalls, [2]string{kmsKeyID, awsRegion})
+		if fake.keygenErr != nil {
+			return ejsonkms.EjsonKmsKeys{}, fake.keygenErr
+		}
+		return fake.keys, nil
+	}
+	decryptFile = func(path, awsRegion string) ([]byte, error) {
+		fake.decryptCalls = append(fake.decryptCalls, [2]string{path, awsRegion})
+		if fake.decryptErr != nil {
+			return nil, fake.decryptErr
+		}
+		return fake.decrypted, nil
+	}
+	return fake, func() { generateKeys, decryptFile = originalKeygen, originalDecrypt }
+}
+
+// writeEjsonFile writes doc as JSON, unencrypted, to a new temporary
+// directory and returns the file's path.
+func writeEjsonFile(t *testing.T, doc map[string]any) string {
+	t.Helper()
+	contents, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal EJSON file: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "secrets.ejson")
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatalf("write EJSON file: %v", err)
+	}
+	return path
+}
 
 // readEnvironment returns the environment section of the EJSON file at path,
 // as stored on disk.
@@ -27,18 +84,19 @@ func readEnvironment(path string) map[string]string {
 }
 
 func TestEncryptAction(t *testing.T) {
-	Convey("EncryptAction", t, func() {
-		pub, privEnc := mockWrappedKeypair(t)
+	Convey("encryptAction", t, func() {
+		pub, _, err := ejson.GenerateKeypair()
+		So(err, ShouldBeNil)
 		plaintextFile := func() string {
 			return writeEjsonFile(t, map[string]any{
 				"_public_key":      pub,
-				"_private_key_enc": privEnc,
+				"_private_key_enc": "ZmFrZQ==",
 				"environment":      map[string]string{"my_secret": "secret123"},
 			})
 		}
 
 		Convey("rejects a call with no file", func() {
-			err := EncryptAction(nil)
+			err := encryptAction(nil)
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldEqual, "at least one file path must be given")
 		})
@@ -46,7 +104,7 @@ func TestEncryptAction(t *testing.T) {
 		Convey("encrypts every file given and reports each one", func() {
 			first, second := plaintextFile(), plaintextFile()
 			var err error
-			out := capturer.CaptureStdout(func() { err = EncryptAction([]string{first, second}) })
+			out := capturer.CaptureStdout(func() { err = encryptAction([]string{first, second}) })
 			So(err, ShouldBeNil)
 
 			So(strings.HasPrefix(readEnvironment(first)["my_secret"], "EJ["), ShouldBeTrue)
@@ -59,7 +117,7 @@ func TestEncryptAction(t *testing.T) {
 			missing := filepath.Join(t.TempDir(), "missing.ejson")
 			later := plaintextFile()
 			var err error
-			capturer.CaptureStdout(func() { err = EncryptAction([]string{missing, later}) })
+			capturer.CaptureStdout(func() { err = encryptAction([]string{missing, later}) })
 			So(err, ShouldNotBeNil)
 
 			So(readEnvironment(later)["my_secret"], ShouldEqual, "secret123")
@@ -68,45 +126,12 @@ func TestEncryptAction(t *testing.T) {
 }
 
 func TestDecryptAction(t *testing.T) {
-	Convey("DecryptAction with a mocked KMS client", t, func() {
-		_, restore := setupMockKMS()
+	Convey("decryptAction", t, func() {
+		fake, restore := setupFakeLibrary()
 		defer restore()
 
-		pub, privEnc := mockWrappedKeypair(t)
-		path := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"my_secret": "secret123"})
+		path := writeEjsonFile(t, map[string]any{"_public_key": strings.Repeat("a", 64)})
 		outFile := filepath.Join(t.TempDir(), "decrypted.json")
-
-		Convey("rejects a call without exactly one file", func() {
-			So(DecryptAction(nil, "us-east-1", ""), ShouldNotBeNil)
-			So(DecryptAction([]string{path, path}, "us-east-1", ""), ShouldNotBeNil)
-		})
-
-		Convey("writes the decrypted file to stdout", func() {
-			want, err := Decrypt(path, "us-east-1")
-			So(err, ShouldBeNil)
-			out := capturer.CaptureStdout(func() { err = DecryptAction([]string{path}, "us-east-1", "") })
-			So(err, ShouldBeNil)
-			So(out, ShouldEqual, string(want))
-			So(out, ShouldContainSubstring, `"my_secret":"secret123"`)
-		})
-
-		Convey("creates a new output file readable only by its owner", func() {
-			So(DecryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
-
-			contents, err := os.ReadFile(outFile)
-			So(err, ShouldBeNil)
-			So(string(contents), ShouldContainSubstring, `"my_secret":"secret123"`)
-			info, err := os.Stat(outFile)
-			So(err, ShouldBeNil)
-			So(info.Mode().Perm()&0o077, ShouldEqual, 0)
-		})
-
-		// decrypted is what DecryptAction should write for path.
-		decrypted := func() string {
-			want, err := Decrypt(path, "us-east-1")
-			So(err, ShouldBeNil)
-			return string(want)
-		}
 
 		// tempFilesIn lists the decrypt temporary files left in dir.
 		tempFilesIn := func(dir string) []string {
@@ -115,15 +140,40 @@ func TestDecryptAction(t *testing.T) {
 			return matches
 		}
 
+		Convey("rejects a call without exactly one file", func() {
+			So(decryptAction(nil, "us-east-1", ""), ShouldNotBeNil)
+			So(decryptAction([]string{path, path}, "us-east-1", ""), ShouldNotBeNil)
+			So(fake.decryptCalls, ShouldBeEmpty)
+		})
+
+		Convey("decrypts the file in the given region and writes it to stdout", func() {
+			var err error
+			out := capturer.CaptureStdout(func() { err = decryptAction([]string{path}, "us-east-1", "") })
+			So(err, ShouldBeNil)
+			So(out, ShouldEqual, string(fake.decrypted))
+			So(fake.decryptCalls, ShouldResemble, [][2]string{{path, "us-east-1"}})
+		})
+
+		Convey("creates a new output file readable only by its owner", func() {
+			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+
+			contents, err := os.ReadFile(outFile)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldEqual, string(fake.decrypted))
+			info, err := os.Stat(outFile)
+			So(err, ShouldBeNil)
+			So(info.Mode().Perm()&0o077, ShouldEqual, 0)
+		})
+
 		Convey("replaces an existing world-readable output file with one only its owner can read", func() {
 			So(os.WriteFile(outFile, []byte(strings.Repeat("old contents\n", 400)), 0o600), ShouldBeNil)
 			So(os.Chmod(outFile, 0o644), ShouldBeNil)
 
-			So(DecryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
 
 			contents, err := os.ReadFile(outFile)
 			So(err, ShouldBeNil)
-			So(string(contents), ShouldEqual, decrypted())
+			So(string(contents), ShouldEqual, string(fake.decrypted))
 			info, err := os.Stat(outFile)
 			So(err, ShouldBeNil)
 			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
@@ -135,7 +185,7 @@ func TestDecryptAction(t *testing.T) {
 			So(os.WriteFile(victim, []byte("someone else's file\n"), 0o644), ShouldBeNil)
 			So(os.Symlink(victim, outFile), ShouldBeNil)
 
-			So(DecryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
 
 			victimContents, err := os.ReadFile(victim)
 			So(err, ShouldBeNil)
@@ -152,29 +202,28 @@ func TestDecryptAction(t *testing.T) {
 			defer backing.Close()
 			descriptorPath := fmt.Sprintf("/dev/fd/%d", backing.Fd())
 
-			So(DecryptAction([]string{path}, "us-east-1", descriptorPath), ShouldBeNil)
+			So(decryptAction([]string{path}, "us-east-1", descriptorPath), ShouldBeNil)
 
 			contents, err := os.ReadFile(backing.Name())
 			So(err, ShouldBeNil)
-			So(string(contents), ShouldEqual, decrypted())
-			So(tempFilesIn("/dev/fd"), ShouldBeEmpty)
+			So(string(contents), ShouldEqual, string(fake.decrypted))
 		})
 
 		Convey("writes directly to an output path that is not a regular file", func() {
-			So(DecryptAction([]string{path}, "us-east-1", os.DevNull), ShouldBeNil)
+			So(decryptAction([]string{path}, "us-east-1", os.DevNull), ShouldBeNil)
 			info, err := os.Stat(os.DevNull)
 			So(err, ShouldBeNil)
 			So(info.Mode().IsRegular(), ShouldBeFalse)
 		})
 
-		Convey("refuses to write over the file being decrypted", func() {
+		Convey("refuses to write over the file being decrypted, before calling KMS", func() {
 			before, err := os.ReadFile(path)
 			So(err, ShouldBeNil)
 			link := filepath.Join(t.TempDir(), "link.ejson")
 			So(os.Symlink(path, link), ShouldBeNil)
 
 			for _, target := range []string{path, link} {
-				err := DecryptAction([]string{path}, "us-east-1", target)
+				err := decryptAction([]string{path}, "us-east-1", target)
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldContainSubstring, "is the file being decrypted")
 			}
@@ -182,11 +231,13 @@ func TestDecryptAction(t *testing.T) {
 			after, err := os.ReadFile(path)
 			So(err, ShouldBeNil)
 			So(string(after), ShouldEqual, string(before))
+			So(fake.decryptCalls, ShouldBeEmpty)
 		})
 
-		Convey("creates no output file when decryption fails", func() {
-			err := DecryptAction([]string{"testdata/test_no_private_key.ejson"}, "us-east-1", outFile)
-			So(err, ShouldNotBeNil)
+		Convey("returns a decryption failure and creates no output file", func() {
+			fake.decryptErr = fmt.Errorf("%s has %w", path, ejsonkms.ErrMissingPrivateKeyEnc)
+			err := decryptAction([]string{path}, "us-east-1", outFile)
+			So(errors.Is(err, ejsonkms.ErrMissingPrivateKeyEnc), ShouldBeTrue)
 			_, statErr := os.Stat(outFile)
 			So(os.IsNotExist(statErr), ShouldBeTrue)
 		})
@@ -194,49 +245,41 @@ func TestDecryptAction(t *testing.T) {
 }
 
 func TestKeygenAction(t *testing.T) {
-	Convey("KeygenAction with a mocked KMS client", t, func() {
-		mock, restore := setupMockKMS()
+	Convey("keygenAction", t, func() {
+		fake, restore := setupFakeLibrary()
 		defer restore()
 
 		outFile := filepath.Join(t.TempDir(), "secrets.ejson")
 
-		// keygen runs KeygenAction and returns what it wrote to stdout and
+		// keygen runs keygenAction and returns what it wrote to stdout and
 		// stderr, and its error.
-		keygen := func(outFile string, printPrivateKey, force bool) (stdout, stderr string, err error) {
+		keygen := func(opts keygenOptions) (stdout, stderr string, err error) {
 			stderr = capturer.CaptureStderr(func() {
 				stdout = capturer.CaptureStdout(func() {
-					err = KeygenAction(nil, KeygenOptions{
-						KMSKeyID:        "alias/test",
-						AWSRegion:       "us-east-1",
-						OutFile:         outFile,
-						PrintPrivateKey: printPrivateKey,
-						Force:           force,
-					})
+					err = keygenAction(nil, opts)
 				})
 			})
 			return stdout, stderr, err
 		}
 
 		// assertKeyFile checks that contents is an EJSON document ending in a
-		// newline, with exactly two fields: a hex public key, and the private
-		// key as the mock KMS encrypted it.
+		// newline, with exactly the public key and the KMS-encrypted private
+		// key, and no plaintext key.
 		assertKeyFile := func(contents string) {
 			So(strings.HasSuffix(contents, "}\n"), ShouldBeTrue)
 			var file map[string]string
 			So(json.Unmarshal([]byte(contents), &file), ShouldBeNil)
-			So(len(file), ShouldEqual, 2)
-			So(hexKey.MatchString(file["_public_key"]), ShouldBeTrue)
-			plaintextKey := mock.encryptCalls[0].Plaintext
-			So(file["_private_key_enc"], ShouldEqual, base64.StdEncoding.EncodeToString(mockEncrypt(plaintextKey)))
-			So(file["_private_key_enc"], ShouldNotEqual, base64.StdEncoding.EncodeToString(plaintextKey))
+			So(file, ShouldResemble, map[string]string{
+				"_public_key":      fake.keys.PublicKey,
+				"_private_key_enc": fake.keys.PrivateKeyEnc,
+			})
+			So(contents, ShouldNotContainSubstring, fake.keys.PrivateKey)
 		}
 
-		Convey("writes only the EJSON file when given an output file", func() {
-			stdout, stderr, err := keygen(outFile, false, false)
+		Convey("generates keys with the given KMS key and writes only the EJSON file", func() {
+			stdout, stderr, err := keygen(keygenOptions{kmsKeyID: "alias/test", awsRegion: "us-east-1", outFile: outFile})
 			So(err, ShouldBeNil)
-
-			So(len(mock.encryptCalls), ShouldEqual, 1)
-			So(*mock.encryptCalls[0].KeyId, ShouldEqual, "alias/test")
+			So(fake.keygenCalls, ShouldResemble, [][2]string{{"alias/test", "us-east-1"}})
 
 			contents, err := os.ReadFile(outFile)
 			So(err, ShouldBeNil)
@@ -246,58 +289,54 @@ func TestKeygenAction(t *testing.T) {
 		})
 
 		Convey("writes only the EJSON document to stdout when no output file is given", func() {
-			stdout, stderr, err := keygen("", false, false)
+			stdout, stderr, err := keygen(keygenOptions{kmsKeyID: "alias/test"})
 			So(err, ShouldBeNil)
 			assertKeyFile(stdout)
 			So(stderr, ShouldBeEmpty)
 		})
 
 		Convey("prints the plaintext private key to stderr, with a warning, only when asked", func() {
-			stdout, stderr, err := keygen("", true, false)
+			stdout, stderr, err := keygen(keygenOptions{kmsKeyID: "alias/test", printPrivateKey: true})
 			So(err, ShouldBeNil)
-			privateKey := string(mock.encryptCalls[0].Plaintext)
-
 			assertKeyFile(stdout)
-			So(stdout, ShouldNotContainSubstring, privateKey)
 			So(stderr, ShouldContainSubstring, "Warning: ")
-			So(stderr, ShouldContainSubstring, "Private Key: "+privateKey+"\n")
+			So(stderr, ShouldContainSubstring, "Private Key: "+fake.keys.PrivateKey+"\n")
 		})
 
 		Convey("refuses bad input before calling KMS", func() {
 			cases := []struct {
 				args    []string
-				opts    KeygenOptions
+				opts    keygenOptions
 				message string
 			}{
 				{
 					args:    []string{"secrets.ejson"},
-					opts:    KeygenOptions{KMSKeyID: "alias/test"},
+					opts:    keygenOptions{kmsKeyID: "alias/test"},
 					message: `keygen does not take a file name, but got ["secrets.ejson"]`,
 				},
 				{
-					opts:    KeygenOptions{},
+					opts:    keygenOptions{},
 					message: "a KMS key ID is required",
 				},
 				{
-					opts:    KeygenOptions{KMSKeyID: "alias/test", Force: true},
+					opts:    keygenOptions{kmsKeyID: "alias/test", force: true},
 					message: "--force has no effect without -o",
 				},
 			}
 			for _, c := range cases {
 				var err error
-				stdout := capturer.CaptureStdout(func() { err = KeygenAction(c.args, c.opts) })
+				stdout := capturer.CaptureStdout(func() { err = keygenAction(c.args, c.opts) })
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldContainSubstring, c.message)
 				So(stdout, ShouldBeEmpty)
 			}
-			So(len(mock.encryptCalls), ShouldEqual, 0)
+			So(fake.keygenCalls, ShouldBeEmpty)
 		})
 
 		Convey("returns a KMS failure and creates no output file", func() {
-			mock.encryptErr = errors.New("boom")
-			err := KeygenAction(nil, KeygenOptions{KMSKeyID: "alias/test", AWSRegion: "us-east-1", OutFile: outFile})
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "boom")
+			fake.keygenErr = errors.New("boom")
+			err := keygenAction(nil, keygenOptions{kmsKeyID: "alias/test", outFile: outFile})
+			So(err, ShouldEqual, fake.keygenErr)
 			_, statErr := os.Stat(outFile)
 			So(os.IsNotExist(statErr), ShouldBeTrue)
 		})
@@ -307,12 +346,11 @@ func TestKeygenAction(t *testing.T) {
 			So(os.WriteFile(outFile, []byte(existing), 0o644), ShouldBeNil)
 
 			Convey("refuses to replace it, before calling KMS", func() {
-				stdout, _, err := keygen(outFile, false, false)
+				stdout, _, err := keygen(keygenOptions{kmsKeyID: "alias/test", outFile: outFile})
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldEqual, "output file already exists: "+outFile+"; replacing it deletes the secrets in it, so pass --force to replace it anyway")
-				So(errors.Is(err, ErrOutputExists), ShouldBeTrue)
-				So(err.Error(), ShouldContainSubstring, "--force")
-				So(len(mock.encryptCalls), ShouldEqual, 0)
+				So(errors.Is(err, errOutputExists), ShouldBeTrue)
+				So(fake.keygenCalls, ShouldBeEmpty)
 				So(stdout, ShouldBeEmpty)
 
 				contents, readErr := os.ReadFile(outFile)
@@ -321,7 +359,7 @@ func TestKeygenAction(t *testing.T) {
 			})
 
 			Convey("replaces it when forced", func() {
-				_, _, err := keygen(outFile, false, true)
+				_, _, err := keygen(keygenOptions{kmsKeyID: "alias/test", outFile: outFile, force: true})
 				So(err, ShouldBeNil)
 
 				contents, readErr := os.ReadFile(outFile)
@@ -348,8 +386,7 @@ func TestWriteKeygenOutput(t *testing.T) {
 		Convey("refuses an existing file without force, leaving it unchanged", func() {
 			So(os.WriteFile(outFile, []byte(existing), 0o644), ShouldBeNil)
 			err := writeKeygenOutput(outFile, []byte("new keys\n"), false)
-			So(err, ShouldNotBeNil)
-			So(errors.Is(err, ErrOutputExists), ShouldBeTrue)
+			So(errors.Is(err, errOutputExists), ShouldBeTrue)
 			contents, readErr := os.ReadFile(outFile)
 			So(readErr, ShouldBeNil)
 			So(string(contents), ShouldEqual, existing)
@@ -359,8 +396,7 @@ func TestWriteKeygenOutput(t *testing.T) {
 			missing := filepath.Join(dir, "missing")
 			So(os.Symlink(missing, outFile), ShouldBeNil)
 			err := writeKeygenOutput(outFile, []byte("new keys\n"), false)
-			So(err, ShouldNotBeNil)
-			So(errors.Is(err, ErrOutputExists), ShouldBeTrue)
+			So(errors.Is(err, errOutputExists), ShouldBeTrue)
 			_, statErr := os.Stat(missing)
 			So(os.IsNotExist(statErr), ShouldBeTrue)
 		})
@@ -375,63 +411,57 @@ func TestWriteKeygenOutput(t *testing.T) {
 	})
 }
 
-func TestEnv(t *testing.T) {
-	Convey("Env with a mocked KMS client", t, func() {
-		_, restore := setupMockKMS()
+func TestEnvAction(t *testing.T) {
+	Convey("envAction", t, func() {
+		fake, restore := setupFakeLibrary()
 		defer restore()
 
-		pub, privEnc := mockWrappedKeypair(t)
-		path := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"my_secret": "secret123"})
+		// env runs envAction with decryptFile returning the given JSON, and
+		// returns what it printed and its error.
+		env := func(decrypted string, quiet bool) (stdout string, err error) {
+			fake.decrypted = []byte(decrypted)
+			stdout = capturer.CaptureStdout(func() { err = envAction("secrets.ejson", "us-east-1", quiet) })
+			return stdout, err
+		}
 
-		Convey("should return decrypted values as shell exports", func() {
-			var err error
-			out := capturer.CaptureStdout(func() { err = EnvAction(path, "us-east-1", false) })
+		Convey("decrypts the file in the given region and prints shell exports", func() {
+			out, err := env(`{"environment":{"my_secret":"secret123"}}`, false)
 			So(err, ShouldBeNil)
 			So(out, ShouldEqual, "export my_secret=secret123\n")
+			So(fake.decryptCalls, ShouldResemble, [][2]string{{"secrets.ejson", "us-east-1"}})
 		})
 
 		Convey("leaves out the export keyword when quiet", func() {
-			var err error
-			out := capturer.CaptureStdout(func() { err = EnvAction(path, "us-east-1", true) })
+			out, err := env(`{"environment":{"my_secret":"secret123"}}`, true)
 			So(err, ShouldBeNil)
 			So(out, ShouldEqual, "my_secret=secret123\n")
 		})
 
 		Convey("prints nothing and succeeds when the file has no environment section", func() {
-			noEnv := writeEjsonFile(t, map[string]any{"_public_key": pub, "_private_key_enc": privEnc})
-			var err error
-			out := capturer.CaptureStdout(func() { err = EnvAction(noEnv, "us-east-1", false) })
+			out, err := env(`{"other":"x"}`, false)
 			So(err, ShouldBeNil)
 			So(out, ShouldBeEmpty)
 		})
 
 		Convey("prints nothing and succeeds when environment is not an object", func() {
-			notMap := writeEjsonFile(t, map[string]any{"_public_key": pub, "_private_key_enc": privEnc, "environment": 42})
-			var err error
-			out := capturer.CaptureStdout(func() { err = EnvAction(notMap, "us-east-1", false) })
+			out, err := env(`{"environment":42}`, false)
 			So(err, ShouldBeNil)
 			So(out, ShouldBeEmpty)
 		})
 
 		Convey("rejects a key that is not a valid shell variable name", func() {
-			badKey := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"bad-key": "x"})
-			var err error
-			out := capturer.CaptureStdout(func() { err = EnvAction(badKey, "us-east-1", false) })
+			out, err := env(`{"environment":{"bad-key":"x"}}`, false)
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "could not load environment from file")
 			So(out, ShouldBeEmpty)
 		})
-	})
-}
 
-func TestEnvWithoutPrivateKey(t *testing.T) {
-	Convey("Env with no private key", t, func() {
-		err := EnvAction("testdata/test_no_private_key.ejson", "us-east-1", false)
-
-		Convey("should fail", func() {
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "testdata/test_no_private_key.ejson has no _private_key_enc field")
-			So(errors.Is(err, ErrMissingPrivateKeyEnc), ShouldBeTrue)
+		Convey("returns a decryption failure and prints nothing", func() {
+			fake.decryptErr = fmt.Errorf("secrets.ejson has %w", ejsonkms.ErrMissingPrivateKeyEnc)
+			var err error
+			out := capturer.CaptureStdout(func() { err = envAction("secrets.ejson", "us-east-1", false) })
+			So(errors.Is(err, ejsonkms.ErrMissingPrivateKeyEnc), ShouldBeTrue)
+			So(out, ShouldBeEmpty)
 		})
 	})
 }

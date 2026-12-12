@@ -1,7 +1,6 @@
-package ejsonkms
+package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +11,18 @@ import (
 
 	"github.com/Shopify/ejson"
 	"github.com/Shopify/ejson2env/v2"
+	"github.com/envato/ejsonkms"
 )
 
-func EncryptAction(args []string) error {
+// generateKeys and decryptFile are the library calls the commands make that
+// reach KMS. They are variables so that tests can run the commands without
+// KMS.
+var (
+	generateKeys = ejsonkms.Keygen
+	decryptFile  = ejsonkms.Decrypt
+)
+
+func encryptAction(args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("at least one file path must be given")
 	}
@@ -28,7 +36,7 @@ func EncryptAction(args []string) error {
 	return nil
 }
 
-func DecryptAction(args []string, awsRegion, outFile string) error {
+func decryptAction(args []string, awsRegion, outFile string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("exactly one file path must be given")
 	}
@@ -38,7 +46,7 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 		return fmt.Errorf("%s is the file being decrypted; writing to it would replace the encrypted secrets with plaintext", outFile)
 	}
 
-	decrypted, err := Decrypt(ejsonFilePath, awsRegion)
+	decrypted, err := decryptFile(ejsonFilePath, awsRegion)
 	if err != nil {
 		return err
 	}
@@ -103,51 +111,51 @@ func writeDecryptedOutput(outFile string, decrypted []byte) error {
 	return err
 }
 
-// KeygenOptions are the settings for KeygenAction, one field per keygen flag.
-type KeygenOptions struct {
-	// KMSKeyID is the KMS key that encrypts the new private key. Required.
-	KMSKeyID string
-	// AWSRegion is the region of the KMS key. When empty, the region comes
+// keygenOptions are the settings for keygenAction, one field per keygen flag.
+type keygenOptions struct {
+	// kmsKeyID is the KMS key that encrypts the new private key. Required.
+	kmsKeyID string
+	// awsRegion is the region of the KMS key. When empty, the region comes
 	// from the AWS environment variables and shared config.
-	AWSRegion string
-	// OutFile is the path to write the new EJSON file to. When empty, the
+	awsRegion string
+	// outFile is the path to write the new EJSON file to. When empty, the
 	// file is written to stdout.
-	OutFile string
-	// PrintPrivateKey also writes the plaintext private key to stderr, after
+	outFile string
+	// printPrivateKey also writes the plaintext private key to stderr, after
 	// the EJSON file has been written.
-	PrintPrivateKey bool
-	// Force replaces OutFile if it already exists. Without it, an existing
-	// OutFile is refused.
-	Force bool
+	printPrivateKey bool
+	// force replaces outFile if it already exists. Without it, an existing
+	// outFile is refused.
+	force bool
 }
 
-// KeygenAction runs the keygen command: it generates a keypair and writes a
+// keygenAction runs the keygen command: it generates a keypair and writes a
 // new EJSON file, holding the public key and the KMS-encrypted private key,
-// to opts.OutFile or stdout. args are the command's positional arguments.
+// to opts.outFile or stdout. args are the command's positional arguments.
 // Before calling KMS, it returns an error if args is not empty, if
-// opts.KMSKeyID is empty, or if opts.Force is set without opts.OutFile.
-func KeygenAction(args []string, opts KeygenOptions) error {
+// opts.kmsKeyID is empty, or if opts.force is set without opts.outFile.
+func keygenAction(args []string, opts keygenOptions) error {
 	if len(args) > 0 {
 		return fmt.Errorf("keygen does not take a file name, but got %q; to write to a file, use -o <file>", args)
 	}
-	if opts.KMSKeyID == "" {
+	if opts.kmsKeyID == "" {
 		return errors.New("a KMS key ID is required; pass it with --kms-key-id")
 	}
-	if opts.Force && opts.OutFile == "" {
+	if opts.force && opts.outFile == "" {
 		return errors.New("--force has no effect without -o")
 	}
 
-	outFile := opts.OutFile
+	outFile := opts.outFile
 	// Refuse an existing output file before calling KMS, so a refusal
 	// generates no key. writeKeygenOutput also refuses a file created after
 	// this check.
-	if outFile != "" && !opts.Force {
+	if outFile != "" && !opts.force {
 		if _, err := os.Lstat(outFile); err == nil {
 			return existingKeygenOutputError(outFile)
 		}
 	}
 
-	ejsonKmsKeys, err := Keygen(opts.KMSKeyID, opts.AWSRegion)
+	ejsonKmsKeys, err := generateKeys(opts.kmsKeyID, opts.awsRegion)
 	if err != nil {
 		return err
 	}
@@ -161,13 +169,13 @@ func KeygenAction(args []string, opts KeygenOptions) error {
 	if outFile == "" {
 		_, err = os.Stdout.Write(ejsonFile)
 	} else {
-		err = writeKeygenOutput(outFile, ejsonFile, opts.Force)
+		err = writeKeygenOutput(outFile, ejsonFile, opts.force)
 	}
 	if err != nil {
 		return err
 	}
 
-	if opts.PrintPrivateKey {
+	if opts.printPrivateKey {
 		fmt.Fprintln(os.Stderr, "Warning: anyone with this plaintext private key can decrypt the file without KMS. Store it in a secrets manager; never commit, log or share it.")
 		fmt.Fprintln(os.Stderr, "Private Key:", ejsonKmsKeys.PrivateKey)
 	}
@@ -218,47 +226,29 @@ func existsAndIsNotRegular(path string) bool {
 	return err == nil && !info.Mode().IsRegular()
 }
 
-// ErrOutputExists is the error KeygenAction wraps when its output file
-// already exists and Force is not set.
-var ErrOutputExists = errors.New("output file already exists")
+// errOutputExists is the error keygenAction wraps when its output file
+// already exists and force is not set.
+var errOutputExists = errors.New("output file already exists")
 
 // existingKeygenOutputError returns the error for an outFile that keygen
 // will not replace.
 func existingKeygenOutputError(outFile string) error {
-	return fmt.Errorf("%w: %s; replacing it deletes the secrets in it, so pass --force to replace it anyway", ErrOutputExists, outFile)
+	return fmt.Errorf("%w: %s; replacing it deletes the secrets in it, so pass --force to replace it anyway", errOutputExists, outFile)
 }
 
-func EnvAction(ejsonFilePath, awsRegion string, quiet bool) error {
+func envAction(ejsonFilePath, awsRegion string, quiet bool) error {
 	exportFunc := ejson2env.ExportEnv
 	if quiet {
 		exportFunc = ejson2env.ExportQuiet
 	}
 
-	// Read file once
-	data, err := os.ReadFile(ejsonFilePath)
+	decrypted, err := decryptFile(ejsonFilePath, awsRegion)
 	if err != nil {
 		return err
 	}
 
-	privateKeyEnc, err := extractPrivateKeyEnc(ejsonFilePath, data)
-	if err != nil {
-		return err
-	}
-
-	kmsDecryptedPrivateKey, err := decryptPrivateKeyWithKMS(privateKeyEnc, awsRegion)
-	if err != nil {
-		return err
-	}
-
-	// Decrypt using the already-read data
-	var decrypted bytes.Buffer
-	if err := ejson.Decrypt(bytes.NewReader(data), &decrypted, "", kmsDecryptedPrivateKey); err != nil {
-		return err
-	}
-
-	// Parse decrypted JSON and extract env values
 	var secrets map[string]interface{}
-	if err := json.Unmarshal(decrypted.Bytes(), &secrets); err != nil {
+	if err := json.Unmarshal(decrypted, &secrets); err != nil {
 		return fmt.Errorf("could not parse decrypted JSON: %w", err)
 	}
 
