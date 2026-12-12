@@ -37,7 +37,7 @@ $ cat secrets.ejson
 
 keygen refuses to replace an existing `-o` file, because the new file would hold only the new keys, deleting the secrets in the existing one. Pass `--force` to replace it anyway.
 
-Create the file with `-o`, not by redirecting stdout. With `> secrets.ejson`, the shell empties the file before keygen even starts: an existing file loses its secrets, and if keygen fails, the file is left empty. Without `-o`, keygen writes the EJSON document to stdout, for piping into another command.
+Without `-o`, keygen writes the EJSON document to stdout.
 
 keygen does not print the plaintext private key, and using the file never needs it: `decrypt` and `env` decrypt it with KMS each time. If you do need a copy outside KMS, for example as a break-glass backup, pass `--print-private-key` to also write it to stderr. Anyone holding that copy can decrypt the file without KMS, so IAM no longer controls who can read the secrets, and CloudTrail no longer records each read. Store it straight in a secrets manager, never in the repository, a ticket or chat, and don't use the flag where stderr is captured, such as in CI logs.
 
@@ -63,7 +63,7 @@ $ ejsonkms decrypt secrets.ejson
 }
 ```
 
-To save the decrypted secrets to a file, use `-o`, as in `ejsonkms decrypt -o secrets.json secrets.ejson`. A new file is created readable only by its owner; an existing file keeps its permissions. Redirecting stdout instead (`> secrets.json`) creates a file that other users on the machine can usually read.
+To save the decrypted secrets to a file, use `-o`, as in `ejsonkms decrypt -o secrets.json secrets.ejson`. A new file is created readable only by its owner; an existing file keeps its permissions.
 
 Exporting shell variables (from [ejson2env](https://github.com/Shopify/ejson2env)):
 
