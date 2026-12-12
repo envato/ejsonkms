@@ -23,6 +23,10 @@ func openDecryptOutput(path string) (*os.File, error) {
 	return target, err
 }
 
+// hasUnixPermissions reports that files here have Unix permission bits,
+// which decrypt checks before writing secrets into an existing file.
+const hasUnixPermissions = true
+
 // fileOwner returns the ID of the user who owns the file info describes.
 func fileOwner(info os.FileInfo) (uid int, ok bool) {
 	stat, ok := info.Sys().(*syscall.Stat_t)

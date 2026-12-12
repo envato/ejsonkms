@@ -11,6 +11,10 @@ func openDecryptOutput(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
 }
 
+// hasUnixPermissions reports that Windows files have no Unix permission bits
+// for decrypt to check.
+const hasUnixPermissions = false
+
 // fileOwner reports no owner: Windows files have no Unix user ID to check.
 func fileOwner(os.FileInfo) (uid int, ok bool) {
 	return 0, false

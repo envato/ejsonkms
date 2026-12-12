@@ -80,12 +80,13 @@ var geteuid = os.Geteuid
 // writeDecryptedOutput writes decrypted secrets to outFile. A file
 // descriptor path such as /dev/stdout is written to as it is. Any other path
 // is opened in place: a new file is created readable only by its owner, and
-// an existing regular file keeps its owner and group but becomes readable
-// only by its owner, losing any access its group and other users had. On
-// Unix-like systems it refuses three things before
-// writing anything: a symbolic link at the path; a named pipe or any other
-// file that is neither a regular file nor a character device such as
-// /dev/null; and a file owned by another user, unless running as root.
+// an existing regular file is written only if no one else has access to it,
+// keeping its owner and group. On Unix-like systems it refuses four things
+// before writing anything: a symbolic link at the path; a named pipe or any
+// other file that is neither a regular file nor a character device such as
+// /dev/null; a file owned by another user, unless running as root; and a
+// file its group or other users can access, since they may already have it
+// open and would see the secrets through that open file.
 func writeDecryptedOutput(outFile string, decrypted []byte) error {
 	if writesToDescriptor(outFile) {
 		target, err := os.OpenFile(outFile, os.O_WRONLY|os.O_TRUNC, 0)
@@ -117,9 +118,8 @@ func writeDecryptedOutput(outFile string, decrypted []byte) error {
 }
 
 // prepareDecryptOutput checks that target, opened at outFile, is somewhere
-// decrypt may write secrets, and removes its group's and other users' access
-// to a regular file. It reports whether target is a regular file, which needs truncating
-// before the secrets are written.
+// decrypt may write secrets, and reports whether it is a regular file, which
+// needs truncating before the secrets are written.
 func prepareDecryptOutput(target *os.File, outFile string) (regular bool, err error) {
 	info, err := target.Stat()
 	if err != nil {
@@ -135,10 +135,8 @@ func prepareDecryptOutput(target *os.File, outFile string) (regular bool, err er
 	if owner, ok := fileOwner(info); ok && owner != geteuid() && geteuid() != 0 {
 		return false, fmt.Errorf("%s belongs to another user; decrypt will not write secrets into a file someone else controls", outFile)
 	}
-	if perm := mode.Perm(); perm&0o077 != 0 {
-		if err := target.Chmod(perm &^ 0o077); err != nil {
-			return false, err
-		}
+	if perm := mode.Perm(); hasUnixPermissions && perm&0o077 != 0 {
+		return false, fmt.Errorf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, perm)
 	}
 	return true, nil
 }

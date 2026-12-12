@@ -158,9 +158,8 @@ func TestDecryptAction(t *testing.T) {
 			So(info.Mode().Perm()&0o077, ShouldEqual, 0)
 		})
 
-		Convey("writes into an existing world-readable file in place, leaving only its owner access", func() {
+		Convey("writes into an existing owner-only file in place", func() {
 			So(os.WriteFile(outFile, []byte(strings.Repeat("old contents\n", 400)), 0o600), ShouldBeNil)
-			So(os.Chmod(outFile, 0o644), ShouldBeNil)
 			link := filepath.Join(filepath.Dir(outFile), "hard-link.json")
 			So(os.Link(outFile, link), ShouldBeNil)
 			before, err := os.Stat(outFile)
@@ -180,15 +179,22 @@ func TestDecryptAction(t *testing.T) {
 			So(string(linked), ShouldEqual, string(fake.decrypted))
 		})
 
-		Convey("removes the group's access from a group-shared file", func() {
-			So(os.WriteFile(outFile, []byte("old\n"), 0o600), ShouldBeNil)
-			So(os.Chmod(outFile, 0o660), ShouldBeNil)
+		Convey("refuses an existing file its group or other users can access, leaving it unchanged", func() {
+			for _, mode := range []os.FileMode{0o644, 0o640, 0o660, 0o604} {
+				So(os.WriteFile(outFile, []byte("old contents\n"), 0o600), ShouldBeNil)
+				So(os.Chmod(outFile, mode), ShouldBeNil)
 
-			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+				err := decryptAction([]string{path}, "us-east-1", outFile)
+				So(err, ShouldNotBeNil)
+				So(err.Error(), ShouldEqual, fmt.Sprintf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, mode))
 
-			info, err := os.Stat(outFile)
-			So(err, ShouldBeNil)
-			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
+				contents, readErr := os.ReadFile(outFile)
+				So(readErr, ShouldBeNil)
+				So(string(contents), ShouldEqual, "old contents\n")
+				info, statErr := os.Stat(outFile)
+				So(statErr, ShouldBeNil)
+				So(info.Mode().Perm(), ShouldEqual, mode)
+			}
 		})
 
 		Convey("refuses a symlink at the output path, leaving it and its target alone", func() {
