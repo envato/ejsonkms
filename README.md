@@ -86,8 +86,9 @@ Note that only secrets under the "environment" key will be exported using the `e
 ## Testing
 
 Most tests use an in-process stand-in for KMS, so `go test ./...` runs them anywhere. One end-to-end test
-calls KMS through the real AWS client, against a local KMS container; a plain `go test ./...` skips it,
-because `AWS_ENDPOINT_URL_KMS` is not set. Run the full suite through compose:
+calls the local KMS container through the real AWS client. Compose passes the container's address in
+`EJSONKMS_TEST_KMS_ENDPOINT`. Without it, a plain `go test ./...` skips the test, and CI fails. Run the full
+suite through compose:
 
 ```
 docker compose run --rm --build tests

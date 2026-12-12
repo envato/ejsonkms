@@ -35,7 +35,8 @@ func TestKeygen(t *testing.T) {
 			So(len(mock.encryptCalls), ShouldEqual, 1)
 			So(*mock.encryptCalls[0].KeyId, ShouldEqual, "alias/test")
 			So(string(mock.encryptCalls[0].Plaintext), ShouldEqual, keys.PrivateKey)
-			So(keys.PrivateKeyEnc, ShouldEqual, base64.StdEncoding.EncodeToString([]byte(keys.PrivateKey)))
+			So(keys.PrivateKeyEnc, ShouldEqual, base64.StdEncoding.EncodeToString(mockEncrypt([]byte(keys.PrivateKey))))
+			So(keys.PrivateKeyEnc, ShouldNotEqual, base64.StdEncoding.EncodeToString([]byte(keys.PrivateKey)))
 		})
 
 		Convey("marshals to the file's key fields, without the plaintext private key", func() {
@@ -95,7 +96,7 @@ func TestKeygenEncryptDecrypt(t *testing.T) {
 }
 
 func TestKeygenEncryptDecryptWithLocalKMS(t *testing.T) {
-	requireLocalKMS(t)
+	useLocalKMS(t)
 	Convey("With the local KMS container", t, func() {
 		assertKeygenEncryptDecrypt(t, localKMSKeyID)
 	})
