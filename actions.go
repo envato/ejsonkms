@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/Shopify/ejson"
 	"github.com/Shopify/ejson2env/v2"
@@ -32,6 +34,10 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 	}
 	ejsonFilePath := args[0]
 
+	if outFile != "" && sameFile(ejsonFilePath, outFile) {
+		return fmt.Errorf("%s is the file being decrypted; writing to it would replace the encrypted secrets with plaintext", outFile)
+	}
+
 	decrypted, err := Decrypt(ejsonFilePath, awsRegion)
 	if err != nil {
 		return err
@@ -41,15 +47,58 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 		_, err = os.Stdout.Write(decrypted)
 		return err
 	}
-	// A new file is created readable only by its owner (0600); an existing
-	// file keeps its permissions.
-	target, err := os.OpenFile(outFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	return writeDecryptedOutput(outFile, decrypted)
+}
+
+// sameFile reports whether paths a and b both exist and name the same file,
+// even when one is a link to it or the two paths are written differently,
+// as with ./secrets.ejson and secrets.ejson.
+func sameFile(a, b string) bool {
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(aInfo, bInfo)
+}
+
+// writeDecryptedOutput writes decrypted secrets to outFile so that only its
+// owner can read them, whatever was at that path before. It writes a new
+// 0600 file beside outFile and renames it into place, so the secrets never
+// take on an existing file's permissions or follow a symlink planted at the
+// path. A file descriptor path such as /dev/stdout, and any other path that
+// exists but is not a regular file, such as a pipe, is written to directly:
+// renaming over it would replace the descriptor, device or pipe itself
+// instead of sending the output to it.
+func writeDecryptedOutput(outFile string, decrypted []byte) error {
+	if writesToDescriptor(outFile) || existsAndIsNotRegular(outFile) {
+		target, err := os.OpenFile(outFile, os.O_WRONLY|os.O_TRUNC, 0)
+		if err != nil {
+			return err
+		}
+		_, err = target.Write(decrypted)
+		if cerr := target.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+
+	temp, err := os.CreateTemp(filepath.Dir(outFile), ".ejsonkms-decrypt-*")
 	if err != nil {
 		return err
 	}
-	_, err = target.Write(decrypted)
-	if cerr := target.Close(); err == nil {
+	_, err = temp.Write(decrypted)
+	if cerr := temp.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(temp.Name(), outFile)
+	}
+	if err != nil {
+		_ = os.Remove(temp.Name())
 	}
 	return err
 }
@@ -112,6 +161,27 @@ func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 		err = cerr
 	}
 	return err
+}
+
+// writesToDescriptor reports whether path names one of the process's open
+// file descriptors, such as /dev/stdout or /dev/fd/3, rather than a file on
+// disk. Its target may be a regular file, as when stdout is redirected to one.
+func writesToDescriptor(path string) bool {
+	clean := filepath.Clean(path)
+	switch {
+	case clean == "/dev/stdout", clean == "/dev/stderr":
+		return true
+	case strings.HasPrefix(clean, "/dev/fd/"), strings.HasPrefix(clean, "/proc/self/fd/"):
+		return true
+	}
+	return false
+}
+
+// existsAndIsNotRegular reports whether path exists and leads to something
+// other than a regular file, such as a device or a pipe.
+func existsAndIsNotRegular(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.Mode().IsRegular()
 }
 
 // existingKeygenOutputError returns the error for an outFile that keygen
