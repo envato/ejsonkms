@@ -25,14 +25,15 @@ var kmsClientFactory = newKmsClient
 // instead of hanging it. Tests shorten it.
 var kmsTimeout = 30 * time.Second
 
-// kmsCallError describes err from a KMS call made with ctx. When ctx's
-// deadline has passed, it says KMS did not respond in time instead of
-// repeating the SDK's error.
+// kmsCallError wraps err from a KMS call made with ctx. When ctx's deadline
+// has passed, it says the call ran out of time and that the time includes
+// fetching AWS credentials, because the slow part may have been KMS or the
+// credentials.
 func kmsCallError(ctx context.Context, action string, err error) error {
 	if ctx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("unable to %s parameter: no response from KMS within %s", action, kmsTimeout)
+		return fmt.Errorf("unable to %s parameter: KMS call, including fetching AWS credentials, did not finish within %s: %w", action, kmsTimeout, err)
 	}
-	return fmt.Errorf("unable to %s parameter: %v", action, err)
+	return fmt.Errorf("unable to %s parameter: %w", action, err)
 }
 
 func decryptPrivateKeyWithKMS(privateKeyEnc, awsRegion string) (key string, err error) {

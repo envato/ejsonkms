@@ -52,6 +52,7 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			_, err := encryptPrivateKeyWithKMS("k", "alias/test", "us-east-1")
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "unable to encrypt parameter: boom")
+			So(errors.Is(err, mock.encryptErr), ShouldBeTrue)
 		})
 
 		Convey("a KMS decrypt failure is reported", func() {
@@ -59,6 +60,7 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			_, err := decryptPrivateKeyWithKMS("YWJj", "us-east-1")
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "unable to decrypt parameter: boom")
+			So(errors.Is(err, mock.decryptErr), ShouldBeTrue)
 		})
 
 		Convey("every KMS call has a deadline", func() {
@@ -78,13 +80,15 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			Convey("fails encrypt once the timeout passes", func() {
 				_, err := encryptPrivateKeyWithKMS("k", "alias/test", "us-east-1")
 				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldEqual, "unable to encrypt parameter: no response from KMS within 20ms")
+				So(err.Error(), ShouldEqual, "unable to encrypt parameter: KMS call, including fetching AWS credentials, did not finish within 20ms: context deadline exceeded")
+				So(errors.Is(err, context.DeadlineExceeded), ShouldBeTrue)
 			})
 
 			Convey("fails decrypt once the timeout passes", func() {
 				_, err := decryptPrivateKeyWithKMS("YWJj", "us-east-1")
 				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldEqual, "unable to decrypt parameter: no response from KMS within 20ms")
+				So(err.Error(), ShouldEqual, "unable to decrypt parameter: KMS call, including fetching AWS credentials, did not finish within 20ms: context deadline exceeded")
+				So(errors.Is(err, context.DeadlineExceeded), ShouldBeTrue)
 			})
 		})
 
