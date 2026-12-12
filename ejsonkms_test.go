@@ -3,6 +3,7 @@ package ejsonkms
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"regexp"
 	"strings"
@@ -81,7 +82,8 @@ func TestDecryptWithoutPrivateKey(t *testing.T) {
 		_, err := Decrypt("testdata/test_no_private_key.ejson", "us-east-1")
 		Convey("should fail", func() {
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "missing _private_key_enc")
+			So(err.Error(), ShouldEqual, "testdata/test_no_private_key.ejson has no _private_key_enc field, so it cannot be decrypted with KMS; ejsonkms keygen creates files with this field")
+			So(errors.Is(err, ErrMissingPrivateKeyEnc), ShouldBeTrue)
 		})
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 
 	"github.com/Shopify/ejson"
@@ -54,7 +55,7 @@ func Decrypt(ejsonFilePath, awsRegion string) ([]byte, error) {
 		return nil, err
 	}
 
-	privateKeyEnc, err := extractPrivateKeyEnc(data)
+	privateKeyEnc, err := extractPrivateKeyEnc(ejsonFilePath, data)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +73,15 @@ func Decrypt(ejsonFilePath, awsRegion string) ([]byte, error) {
 	return output.Bytes(), nil
 }
 
-func extractPrivateKeyEnc(data []byte) (string, error) {
+// ErrMissingPrivateKeyEnc is the error for an EJSON file with no
+// _private_key_enc field. Without that field there is no KMS-encrypted
+// private key to decrypt the file with.
+var ErrMissingPrivateKeyEnc = errors.New("no _private_key_enc field")
+
+// extractPrivateKeyEnc returns the _private_key_enc field of data, the
+// contents of the EJSON file at ejsonFilePath, which names the file in the
+// error when the field is missing.
+func extractPrivateKeyEnc(ejsonFilePath string, data []byte) (string, error) {
 	var ejsonKmsKeys EjsonKmsKeys
 
 	if err := json.Unmarshal(data, &ejsonKmsKeys); err != nil {
@@ -80,7 +89,7 @@ func extractPrivateKeyEnc(data []byte) (string, error) {
 	}
 
 	if len(ejsonKmsKeys.PrivateKeyEnc) == 0 {
-		return "", errors.New("missing _private_key_enc field")
+		return "", fmt.Errorf("%s has %w, so it cannot be decrypted with KMS; ejsonkms keygen creates files with this field", ejsonFilePath, ErrMissingPrivateKeyEnc)
 	}
 
 	return ejsonKmsKeys.PrivateKeyEnc, nil
@@ -92,5 +101,5 @@ func findPrivateKeyEnc(ejsonFilePath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return extractPrivateKeyEnc(data)
+	return extractPrivateKeyEnc(ejsonFilePath, data)
 }

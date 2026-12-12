@@ -218,10 +218,14 @@ func existsAndIsNotRegular(path string) bool {
 	return err == nil && !info.Mode().IsRegular()
 }
 
+// ErrOutputExists is the error KeygenAction wraps when its output file
+// already exists and Force is not set.
+var ErrOutputExists = errors.New("output file already exists")
+
 // existingKeygenOutputError returns the error for an outFile that keygen
 // will not replace.
 func existingKeygenOutputError(outFile string) error {
-	return fmt.Errorf("%s already exists; replacing it deletes the secrets in it. Pass --force to replace it anyway.", outFile)
+	return fmt.Errorf("%w: %s; replacing it deletes the secrets in it, so pass --force to replace it anyway", ErrOutputExists, outFile)
 }
 
 func EnvAction(ejsonFilePath, awsRegion string, quiet bool) error {
@@ -236,7 +240,7 @@ func EnvAction(ejsonFilePath, awsRegion string, quiet bool) error {
 		return err
 	}
 
-	privateKeyEnc, err := extractPrivateKeyEnc(data)
+	privateKeyEnc, err := extractPrivateKeyEnc(ejsonFilePath, data)
 	if err != nil {
 		return err
 	}
@@ -255,12 +259,12 @@ func EnvAction(ejsonFilePath, awsRegion string, quiet bool) error {
 	// Parse decrypted JSON and extract env values
 	var secrets map[string]interface{}
 	if err := json.Unmarshal(decrypted.Bytes(), &secrets); err != nil {
-		return fmt.Errorf("could not parse decrypted JSON: %s", err)
+		return fmt.Errorf("could not parse decrypted JSON: %w", err)
 	}
 
 	envValues, err := ejson2env.ExtractEnv(secrets)
 	if err != nil && !ejson2env.IsEnvError(err) {
-		return fmt.Errorf("could not load environment from file: %s", err)
+		return fmt.Errorf("could not load environment from file: %w", err)
 	}
 
 	exportFunc(os.Stdout, envValues)

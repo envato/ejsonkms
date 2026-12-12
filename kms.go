@@ -31,15 +31,15 @@ var kmsTimeout = 30 * time.Second
 // credentials.
 func kmsCallError(ctx context.Context, action string, err error) error {
 	if ctx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("unable to %s parameter: KMS call, including fetching AWS credentials, did not finish within %s: %w", action, kmsTimeout, err)
+		return fmt.Errorf("unable to %s private key: KMS call, including fetching AWS credentials, did not finish within %s: %w", action, kmsTimeout, err)
 	}
-	return fmt.Errorf("unable to %s parameter: %w", action, err)
+	return fmt.Errorf("unable to %s private key: %w", action, err)
 }
 
 func decryptPrivateKeyWithKMS(privateKeyEnc, awsRegion string) (key string, err error) {
 	encryptedValue, err := base64.StdEncoding.DecodeString(privateKeyEnc)
 	if err != nil {
-		return "", fmt.Errorf("unable to decode encrypted private key: %v", err)
+		return "", fmt.Errorf("unable to decode encrypted private key: %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), kmsTimeout)
@@ -85,7 +85,7 @@ func newKmsClient(ctx context.Context, awsRegion string) (kmsAPI, error) {
 	// config still apply when awsRegion is "".
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(awsRegion))
 	if err != nil {
-		return nil, fmt.Errorf("unable to load AWS config: %v", err)
+		return nil, fmt.Errorf("unable to load AWS config: %w", err)
 	}
 
 	return kms.NewFromConfig(cfg), nil

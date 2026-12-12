@@ -309,7 +309,8 @@ func TestKeygenAction(t *testing.T) {
 			Convey("refuses to replace it, before calling KMS", func() {
 				stdout, _, err := keygen(outFile, false, false)
 				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldContainSubstring, outFile+" already exists")
+				So(err.Error(), ShouldEqual, "output file already exists: "+outFile+"; replacing it deletes the secrets in it, so pass --force to replace it anyway")
+				So(errors.Is(err, ErrOutputExists), ShouldBeTrue)
 				So(err.Error(), ShouldContainSubstring, "--force")
 				So(len(mock.encryptCalls), ShouldEqual, 0)
 				So(stdout, ShouldBeEmpty)
@@ -348,7 +349,7 @@ func TestWriteKeygenOutput(t *testing.T) {
 			So(os.WriteFile(outFile, []byte(existing), 0o644), ShouldBeNil)
 			err := writeKeygenOutput(outFile, []byte("new keys\n"), false)
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, outFile+" already exists")
+			So(errors.Is(err, ErrOutputExists), ShouldBeTrue)
 			contents, readErr := os.ReadFile(outFile)
 			So(readErr, ShouldBeNil)
 			So(string(contents), ShouldEqual, existing)
@@ -359,7 +360,7 @@ func TestWriteKeygenOutput(t *testing.T) {
 			So(os.Symlink(missing, outFile), ShouldBeNil)
 			err := writeKeygenOutput(outFile, []byte("new keys\n"), false)
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "already exists")
+			So(errors.Is(err, ErrOutputExists), ShouldBeTrue)
 			_, statErr := os.Stat(missing)
 			So(os.IsNotExist(statErr), ShouldBeTrue)
 		})
@@ -429,7 +430,8 @@ func TestEnvWithoutPrivateKey(t *testing.T) {
 
 		Convey("should fail", func() {
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "missing _private_key_enc")
+			So(err.Error(), ShouldContainSubstring, "testdata/test_no_private_key.ejson has no _private_key_enc field")
+			So(errors.Is(err, ErrMissingPrivateKeyEnc), ShouldBeTrue)
 		})
 	})
 }
