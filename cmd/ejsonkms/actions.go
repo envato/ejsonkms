@@ -80,8 +80,9 @@ var geteuid = os.Geteuid
 // writeDecryptedOutput writes decrypted secrets to outFile. A file
 // descriptor path such as /dev/stdout is written to as it is. Any other path
 // is opened in place: a new file is created readable only by its owner, and
-// an existing regular file keeps its owner and group but loses any access
-// other users had. On Unix-like systems it refuses three things before
+// an existing regular file keeps its owner and group but becomes readable
+// only by its owner, losing any access its group and other users had. On
+// Unix-like systems it refuses three things before
 // writing anything: a symbolic link at the path; a named pipe or any other
 // file that is neither a regular file nor a character device such as
 // /dev/null; and a file owned by another user, unless running as root.
@@ -116,8 +117,8 @@ func writeDecryptedOutput(outFile string, decrypted []byte) error {
 }
 
 // prepareDecryptOutput checks that target, opened at outFile, is somewhere
-// decrypt may write secrets, and removes other users' access to a regular
-// file. It reports whether target is a regular file, which needs truncating
+// decrypt may write secrets, and removes its group's and other users' access
+// to a regular file. It reports whether target is a regular file, which needs truncating
 // before the secrets are written.
 func prepareDecryptOutput(target *os.File, outFile string) (regular bool, err error) {
 	info, err := target.Stat()
@@ -134,8 +135,8 @@ func prepareDecryptOutput(target *os.File, outFile string) (regular bool, err er
 	if owner, ok := fileOwner(info); ok && owner != geteuid() && geteuid() != 0 {
 		return false, fmt.Errorf("%s belongs to another user; decrypt will not write secrets into a file someone else controls", outFile)
 	}
-	if perm := mode.Perm(); perm&0o007 != 0 {
-		if err := target.Chmod(perm &^ 0o007); err != nil {
+	if perm := mode.Perm(); perm&0o077 != 0 {
+		if err := target.Chmod(perm &^ 0o077); err != nil {
 			return false, err
 		}
 	}

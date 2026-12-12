@@ -158,7 +158,7 @@ func TestDecryptAction(t *testing.T) {
 			So(info.Mode().Perm()&0o077, ShouldEqual, 0)
 		})
 
-		Convey("writes into an existing world-readable file in place, removing other users' access", func() {
+		Convey("writes into an existing world-readable file in place, leaving only its owner access", func() {
 			So(os.WriteFile(outFile, []byte(strings.Repeat("old contents\n", 400)), 0o600), ShouldBeNil)
 			So(os.Chmod(outFile, 0o644), ShouldBeNil)
 			link := filepath.Join(filepath.Dir(outFile), "hard-link.json")
@@ -173,22 +173,22 @@ func TestDecryptAction(t *testing.T) {
 			So(string(contents), ShouldEqual, string(fake.decrypted))
 			after, err := os.Stat(outFile)
 			So(err, ShouldBeNil)
-			So(after.Mode().Perm(), ShouldEqual, os.FileMode(0o640))
+			So(after.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
 			So(os.SameFile(before, after), ShouldBeTrue)
 			linked, err := os.ReadFile(link)
 			So(err, ShouldBeNil)
 			So(string(linked), ShouldEqual, string(fake.decrypted))
 		})
 
-		Convey("keeps a group-readable file's group access", func() {
+		Convey("removes the group's access from a group-shared file", func() {
 			So(os.WriteFile(outFile, []byte("old\n"), 0o600), ShouldBeNil)
-			So(os.Chmod(outFile, 0o640), ShouldBeNil)
+			So(os.Chmod(outFile, 0o660), ShouldBeNil)
 
 			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
 
 			info, err := os.Stat(outFile)
 			So(err, ShouldBeNil)
-			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o640))
+			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
 		})
 
 		Convey("refuses a symlink at the output path, leaving it and its target alone", func() {

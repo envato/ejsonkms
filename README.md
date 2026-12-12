@@ -66,7 +66,7 @@ $ ejsonkms decrypt secrets.ejson
 To save the decrypted secrets to a file, use `-o`, as in `ejsonkms decrypt -o secrets.json secrets.ejson`. On Unix-like systems:
 
 - a new file is readable only by you;
-- an existing file keeps its owner and group, but other users lose any access they had;
+- an existing file keeps its owner and group, but becomes readable only by its owner: its group and other users lose any access they had, so a setup that shares the file through its group needs `chmod g+r` after decrypting;
 - decrypt refuses a symbolic link, a named pipe, or another user's file (unless run as root), without writing anything.
 
 Exporting shell variables (from [ejson2env](https://github.com/Shopify/ejson2env)):
