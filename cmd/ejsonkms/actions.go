@@ -211,12 +211,12 @@ func keygenAction(args []string, opts keygenOptions) error {
 	}
 
 	outFile := opts.outFile
-	direct := outFile != "" && writesDirectly(outFile)
+	descriptor := outFile != "" && writesToDescriptor(outFile)
 	// Refuse an existing output file before calling KMS, so a refusal
-	// generates no key. writeKeygenOutput also refuses a file created after
-	// this check.
-	if outFile != "" && !direct && !opts.force {
-		if _, err := os.Lstat(outFile); err == nil {
+	// generates no key. writeKeygenOutput checks again on the file it opens,
+	// since the path can change while KMS is called.
+	if outFile != "" && !descriptor && !opts.force {
+		if _, err := os.Lstat(outFile); err == nil && !isCharDevice(outFile) {
 			return existingKeygenOutputError(outFile)
 		}
 	}
@@ -235,7 +235,7 @@ func keygenAction(args []string, opts keygenOptions) error {
 	switch {
 	case outFile == "":
 		_, err = os.Stdout.Write(ejsonFile)
-	case direct:
+	case descriptor:
 		err = openAndWrite(outFile, os.O_WRONLY|os.O_TRUNC, 0, ejsonFile)
 	default:
 		err = writeKeygenOutput(outFile, ejsonFile, opts.force)
@@ -253,15 +253,15 @@ func keygenAction(args []string, opts keygenOptions) error {
 
 // writeKeygenOutput writes a new EJSON file's contents to outFile. Unless
 // force is set, it refuses to replace an existing file, since the new file
-// holds only the new keys and the secrets in the old one would be lost.
+// holds only the new keys and the secrets in the old one would be lost. An
+// existing character device, such as /dev/null, is written to either way.
 func writeKeygenOutput(outFile string, contents []byte, force bool) error {
-	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if force {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		return openAndWrite(outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666, contents)
 	}
-	target, err := os.OpenFile(outFile, flags, 0o666)
+	target, err := os.OpenFile(outFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if errors.Is(err, fs.ErrExist) {
-		return existingKeygenOutputError(outFile)
+		target, err = openExistingDevice(outFile)
 	}
 	if err != nil {
 		return err
@@ -288,15 +288,35 @@ func writesToDescriptor(path string) bool {
 	return false
 }
 
-// writesDirectly reports whether path is a file descriptor path such as
-// /dev/stdout, or a character device such as /dev/null, which keygen writes
-// to directly without checking for an existing file.
-func writesDirectly(path string) bool {
-	if writesToDescriptor(path) {
-		return true
-	}
+// isCharDevice reports whether path leads to a character device such as
+// /dev/null, which keygen writes to without refusing it as an existing file.
+func isCharDevice(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// openExistingDevice opens the existing file at outFile for keygen to write
+// to, without truncating it, and returns it only if it is a character
+// device. Any other file, or a symbolic link to nothing, is refused as an
+// existing file and left untouched. Checking the opened file, rather than the
+// path, means a path replaced after an earlier check is still refused.
+func openExistingDevice(outFile string) (*os.File, error) {
+	target, err := os.OpenFile(outFile, os.O_WRONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, existingKeygenOutputError(outFile)
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := target.Stat()
+	if err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		return target, nil
+	}
+	target.Close()
+	if err != nil {
+		return nil, err
+	}
+	return nil, existingKeygenOutputError(outFile)
 }
 
 // errOutputExists is the error keygenAction wraps when its output file
