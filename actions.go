@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Shopify/ejson"
 	"github.com/Shopify/ejson2env/v2"
@@ -68,12 +69,13 @@ func sameFile(a, b string) bool {
 // owner can read them, whatever was at that path before. It writes a new
 // 0600 file beside outFile and renames it into place, so the secrets never
 // take on an existing file's permissions or follow a symlink planted at the
-// path. A path that exists but is not a regular file, such as /dev/stdout or
-// a pipe, is written to directly, since renaming over it would replace the
-// device or pipe itself instead of sending the output to it.
+// path. A file descriptor path such as /dev/stdout, and any other path that
+// exists but is not a regular file, such as a pipe, is written to directly:
+// renaming over it would replace the descriptor, device or pipe itself
+// instead of sending the output to it.
 func writeDecryptedOutput(outFile string, decrypted []byte) error {
-	if info, err := os.Stat(outFile); err == nil && !info.Mode().IsRegular() {
-		target, err := os.OpenFile(outFile, os.O_WRONLY, 0)
+	if writesToDescriptor(outFile) || existsAndIsNotRegular(outFile) {
+		target, err := os.OpenFile(outFile, os.O_WRONLY|os.O_TRUNC, 0)
 		if err != nil {
 			return err
 		}
@@ -159,6 +161,27 @@ func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 		err = cerr
 	}
 	return err
+}
+
+// writesToDescriptor reports whether path names one of the process's open
+// file descriptors, such as /dev/stdout or /dev/fd/3, rather than a file on
+// disk. Its target may be a regular file, as when stdout is redirected to one.
+func writesToDescriptor(path string) bool {
+	clean := filepath.Clean(path)
+	switch {
+	case clean == "/dev/stdout", clean == "/dev/stderr":
+		return true
+	case strings.HasPrefix(clean, "/dev/fd/"), strings.HasPrefix(clean, "/proc/self/fd/"):
+		return true
+	}
+	return false
+}
+
+// existsAndIsNotRegular reports whether path exists and leads to something
+// other than a regular file, such as a device or a pipe.
+func existsAndIsNotRegular(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.Mode().IsRegular()
 }
 
 // existingKeygenOutputError returns the error for an outFile that keygen

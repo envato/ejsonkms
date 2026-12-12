@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,6 +144,20 @@ func TestDecryptAction(t *testing.T) {
 			So(err, ShouldBeNil)
 			So(info.Mode().IsRegular(), ShouldBeTrue)
 			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
+		})
+
+		Convey("writes through a file descriptor path that leads to a regular file", func() {
+			backing, err := os.Create(filepath.Join(t.TempDir(), "backing.json"))
+			So(err, ShouldBeNil)
+			defer backing.Close()
+			descriptorPath := fmt.Sprintf("/dev/fd/%d", backing.Fd())
+
+			So(DecryptAction([]string{path}, "us-east-1", descriptorPath), ShouldBeNil)
+
+			contents, err := os.ReadFile(backing.Name())
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldEqual, decrypted())
+			So(tempFilesIn("/dev/fd"), ShouldBeEmpty)
 		})
 
 		Convey("writes directly to an output path that is not a regular file", func() {
