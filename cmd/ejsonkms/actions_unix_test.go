@@ -139,7 +139,7 @@ func TestCheckDecryptOutputNewFileWithoutPrivateMode(t *testing.T) {
 
 		Convey("says the filesystem does not keep Unix permissions, rather than asking for the file to be deleted", func() {
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldEqual, path+" was created with mode 0755 instead of 0600, so its filesystem does not keep Unix permissions; decrypt --private cannot keep a file private there")
+			So(err.Error(), ShouldEqual, path+" was created with mode 0755 instead of 0600, so its filesystem does not keep Unix permissions; decrypt removed it, since --private cannot keep a file private there")
 		})
 	})
 }

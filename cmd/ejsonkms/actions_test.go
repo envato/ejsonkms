@@ -210,7 +210,7 @@ func TestDecryptAction(t *testing.T) {
 
 			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldEqual, outFile+" has other hard links, which would also receive the secrets; delete it, then run decrypt again")
+			So(err.Error(), ShouldEqual, outFile+" has other hard links (other names for the same file), which would also receive the secrets; delete it, then run decrypt again")
 			contents, readErr := os.ReadFile(link)
 			So(readErr, ShouldBeNil)
 			So(string(contents), ShouldEqual, "old contents\n")

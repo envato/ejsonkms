@@ -71,7 +71,7 @@ To keep the file private, add `--private`. It needs `-o` to name a file, not `/d
 - an existing file is written in place, keeping its owner and group, only if its permissions give no one else access;
 - decrypt refuses, without writing anything, a symbolic link, a named pipe, a file with other hard links, another user's file (even when run as root), or a file its group or other users can access.
 
-decrypt checks only the file's permission bits, not access control lists (ACLs). A file can still be readable through an ACL, for example on macOS when its directory passes one on to new files. On Windows, `--private` checks nothing.
+decrypt checks only the file's permission bits, not access control lists (ACLs). A file can still be readable through an ACL, for example on macOS, where a directory's ACL can give other users access to new files in it. On Windows, `--private` checks nothing.
 
 With `--private`, decrypt refuses a file others can access because one of them may already have it open, and an open file stays readable even if its permissions are tightened later. So `chmod 600` does not make such a file safe: delete the file and run decrypt again. A setup that shares the file through its group can run `rm -f secrets.json && ejsonkms decrypt --private -o secrets.json secrets.ejson && chmod g+r secrets.json`.
 

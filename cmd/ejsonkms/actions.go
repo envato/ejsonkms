@@ -215,11 +215,11 @@ func checkDecryptOutput(target *os.File, outFile string, created bool) (regular 
 		return false, fmt.Errorf("%s belongs to another user; decrypt will not write secrets into a file someone else controls, even when run as root", outFile)
 	}
 	if links, ok := fileLinks(info); ok && links > 1 {
-		return false, fmt.Errorf("%s has other hard links, which would also receive the secrets; delete it, then run decrypt again", outFile)
+		return false, fmt.Errorf("%s has other hard links (other names for the same file), which would also receive the secrets; delete it, then run decrypt again", outFile)
 	}
 	if perm := mode.Perm(); hasUnixPermissions && perm&0o077 != 0 {
 		if created {
-			return false, fmt.Errorf("%s was created with mode %#o instead of 0600, so its filesystem does not keep Unix permissions; decrypt --private cannot keep a file private there", outFile, perm)
+			return false, fmt.Errorf("%s was created with mode %#o instead of 0600, so its filesystem does not keep Unix permissions; decrypt removed it, since --private cannot keep a file private there", outFile, perm)
 		}
 		return false, fmt.Errorf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, perm)
 	}
