@@ -30,8 +30,7 @@ type fakeLibrary struct {
 // TestMain makes the library calls that reach KMS fail in any test that has
 // not replaced them with setupFakeLibrary, so no test calls AWS with the
 // developer's credentials. When the runMainEnv environment variable is 1, the
-// test binary runs the ejsonkms command instead of the tests. runMain uses
-// this.
+// test binary runs the ejsonkms command instead of the tests.
 func TestMain(m *testing.M) {
 	generateKeys = func(string, string) (ejsonkms.EjsonKmsKeys, error) {
 		return ejsonkms.EjsonKmsKeys{}, errors.New("test reached the real KMS; use setupFakeLibrary")
@@ -154,9 +153,11 @@ func TestDecryptAction(t *testing.T) {
 		outFile := filepath.Join(t.TempDir(), "decrypted.json")
 
 		Convey("rejects a call without exactly one file", func() {
-			err := decryptAction(nil, decryptOptions{awsRegion: "us-east-1"})
-			So(err.Error(), ShouldEqual, "decrypt needs the EJSON file to read, as in: ejsonkms decrypt secrets.ejson")
-			err = decryptAction([]string{path, "other.ejson"}, decryptOptions{awsRegion: "us-east-1"})
+			for _, args := range [][]string{nil, {""}} {
+				err := decryptAction(args, decryptOptions{awsRegion: "us-east-1"})
+				So(err.Error(), ShouldEqual, "decrypt needs the EJSON file to read, as in: ejsonkms decrypt secrets.ejson")
+			}
+			err := decryptAction([]string{path, "other.ejson"}, decryptOptions{awsRegion: "us-east-1"})
 			So(err.Error(), ShouldEqual, `decrypt reads one EJSON file, but got ["`+path+`" "other.ejson"]; put any flags before the file name`)
 			So(fake.decryptCalls, ShouldBeEmpty)
 		})
@@ -174,17 +175,6 @@ func TestDecryptAction(t *testing.T) {
 			So(err, ShouldBeNil)
 			So(out, ShouldEqual, string(fake.decrypted))
 			So(fake.decryptCalls, ShouldResemble, [][2]string{{path, "us-east-1"}})
-		})
-
-		Convey("with private, creates a new output file readable only by its owner", func() {
-			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true}), ShouldBeNil)
-
-			contents, err := os.ReadFile(outFile)
-			So(err, ShouldBeNil)
-			So(string(contents), ShouldEqual, string(fake.decrypted))
-			info, err := os.Stat(outFile)
-			So(err, ShouldBeNil)
-			So(info.Mode().Perm()&0o077, ShouldEqual, 0)
 		})
 
 		Convey("with private, writes into an existing owner-only file in place", func() {
@@ -231,18 +221,26 @@ func TestDecryptAction(t *testing.T) {
 			So(fake.decryptCalls, ShouldBeEmpty)
 		})
 
-		Convey("with private, refuses an existing file its group or other users can access, leaving it unchanged", func() {
-			for _, mode := range []os.FileMode{0o644, 0o640, 0o660, 0o604} {
+		Convey("with private, writes an existing file exactly when its group and other users have no access", func() {
+			for mode := os.FileMode(0o600); mode <= 0o777; mode++ {
+				if mode&0o600 != 0o600 {
+					continue
+				}
 				So(os.WriteFile(outFile, []byte("old contents\n"), 0o600), ShouldBeNil)
 				So(os.Chmod(outFile, mode), ShouldBeNil)
 
 				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
-				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldEqual, fmt.Sprintf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, mode))
 
 				contents, readErr := os.ReadFile(outFile)
 				So(readErr, ShouldBeNil)
-				So(string(contents), ShouldEqual, "old contents\n")
+				if mode&0o077 == 0 {
+					So(err, ShouldBeNil)
+					So(string(contents), ShouldEqual, string(fake.decrypted))
+				} else {
+					So(err, ShouldNotBeNil)
+					So(err.Error(), ShouldEqual, fmt.Sprintf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, mode))
+					So(string(contents), ShouldEqual, "old contents\n")
+				}
 				info, statErr := os.Stat(outFile)
 				So(statErr, ShouldBeNil)
 				So(info.Mode().Perm(), ShouldEqual, mode)

@@ -249,5 +249,6 @@ func TestPlainDuration(t *testing.T) {
 		So(plainDuration(30*time.Second), ShouldEqual, "30 seconds")
 		So(plainDuration(90*time.Second), ShouldEqual, "90 seconds")
 		So(plainDuration(20*time.Millisecond), ShouldEqual, "20ms")
+		So(plainDuration(0), ShouldEqual, "0s")
 	})
 }

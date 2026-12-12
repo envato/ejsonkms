@@ -1,7 +1,7 @@
 // Package ejsonkms decrypts EJSON files whose private key is stored in the
-// file, encrypted with AWS KMS, and generates the keys for new ones. Because
-// the private key can only be decrypted through KMS, IAM permissions on the
-// KMS key control who can read the secrets.
+// file, encrypted with AWS KMS, and generates the keys for new ones. IAM
+// permissions on the KMS key therefore control who can decrypt a file's
+// secrets.
 package ejsonkms
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/Shopify/ejson"
 )
 
-// EjsonKmsKeys holds an EJSON keypair, with the private key both in plaintext
+// EjsonKmsKeys is an EJSON keypair, with the private key both in plaintext
 // and wrapped by KMS. Marshalled to JSON, it gives the key fields of an
 // ejsonkms file: the public key and the wrapped private key, never the
 // plaintext one.
@@ -71,8 +71,7 @@ func Decrypt(ejsonFilePath, awsRegion string) ([]byte, error) {
 	return decrypted, nil
 }
 
-// decryptData decrypts the contents of an EJSON file. Decrypt reads the file
-// and adds its name to any error.
+// decryptData decrypts the contents of an EJSON file.
 func decryptData(data []byte, awsRegion string) ([]byte, error) {
 	privateKeyEnc, err := extractPrivateKeyEnc(data)
 	if err != nil {
