@@ -103,17 +103,51 @@ func writeDecryptedOutput(outFile string, decrypted []byte) error {
 	return err
 }
 
-func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string, printPrivateKey, force bool) error {
+// KeygenOptions are the settings for KeygenAction, one field per keygen flag.
+type KeygenOptions struct {
+	// KMSKeyID is the KMS key that encrypts the new private key. Required.
+	KMSKeyID string
+	// AWSRegion is the region of the KMS key. When empty, the region comes
+	// from the AWS environment variables and shared config.
+	AWSRegion string
+	// OutFile is the path to write the new EJSON file to. When empty, the
+	// file is written to stdout.
+	OutFile string
+	// PrintPrivateKey also writes the plaintext private key to stderr, after
+	// the EJSON file has been written.
+	PrintPrivateKey bool
+	// Force replaces OutFile if it already exists. Without it, an existing
+	// OutFile is refused.
+	Force bool
+}
+
+// KeygenAction runs the keygen command: it generates a keypair and writes a
+// new EJSON file, holding the public key and the KMS-encrypted private key,
+// to opts.OutFile or stdout. args are the command's positional arguments.
+// Before calling KMS, it returns an error if args is not empty, if
+// opts.KMSKeyID is empty, or if opts.Force is set without opts.OutFile.
+func KeygenAction(args []string, opts KeygenOptions) error {
+	if len(args) > 0 {
+		return fmt.Errorf("keygen does not take a file name, but got %q; to write to a file, use -o <file>", args)
+	}
+	if opts.KMSKeyID == "" {
+		return errors.New("a KMS key ID is required; pass it with --kms-key-id")
+	}
+	if opts.Force && opts.OutFile == "" {
+		return errors.New("--force has no effect without -o")
+	}
+
+	outFile := opts.OutFile
 	// Refuse an existing output file before calling KMS, so a refusal
 	// generates no key. writeKeygenOutput also refuses a file created after
 	// this check.
-	if outFile != "" && !force {
+	if outFile != "" && !opts.Force {
 		if _, err := os.Lstat(outFile); err == nil {
 			return existingKeygenOutputError(outFile)
 		}
 	}
 
-	ejsonKmsKeys, err := Keygen(kmsKeyID, awsRegion)
+	ejsonKmsKeys, err := Keygen(opts.KMSKeyID, opts.AWSRegion)
 	if err != nil {
 		return err
 	}
@@ -127,13 +161,13 @@ func KeygenAction(args []string, kmsKeyID, awsRegion, outFile string, printPriva
 	if outFile == "" {
 		_, err = os.Stdout.Write(ejsonFile)
 	} else {
-		err = writeKeygenOutput(outFile, ejsonFile, force)
+		err = writeKeygenOutput(outFile, ejsonFile, opts.Force)
 	}
 	if err != nil {
 		return err
 	}
 
-	if printPrivateKey {
+	if opts.PrintPrivateKey {
 		fmt.Fprintln(os.Stderr, "Warning: anyone with this plaintext private key can decrypt the file without KMS. Store it in a secrets manager; never commit, log or share it.")
 		fmt.Fprintln(os.Stderr, "Private Key:", ejsonKmsKeys.PrivateKey)
 	}

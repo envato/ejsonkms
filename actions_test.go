@@ -205,7 +205,13 @@ func TestKeygenAction(t *testing.T) {
 		keygen := func(outFile string, printPrivateKey, force bool) (stdout, stderr string, err error) {
 			stderr = capturer.CaptureStderr(func() {
 				stdout = capturer.CaptureStdout(func() {
-					err = KeygenAction(nil, "alias/test", "us-east-1", outFile, printPrivateKey, force)
+					err = KeygenAction(nil, KeygenOptions{
+						KMSKeyID:        "alias/test",
+						AWSRegion:       "us-east-1",
+						OutFile:         outFile,
+						PrintPrivateKey: printPrivateKey,
+						Force:           force,
+					})
 				})
 			})
 			return stdout, stderr, err
@@ -256,9 +262,39 @@ func TestKeygenAction(t *testing.T) {
 			So(stderr, ShouldContainSubstring, "Private Key: "+privateKey+"\n")
 		})
 
+		Convey("refuses bad input before calling KMS", func() {
+			cases := []struct {
+				args    []string
+				opts    KeygenOptions
+				message string
+			}{
+				{
+					args:    []string{"secrets.ejson"},
+					opts:    KeygenOptions{KMSKeyID: "alias/test"},
+					message: `keygen does not take a file name, but got ["secrets.ejson"]`,
+				},
+				{
+					opts:    KeygenOptions{},
+					message: "a KMS key ID is required",
+				},
+				{
+					opts:    KeygenOptions{KMSKeyID: "alias/test", Force: true},
+					message: "--force has no effect without -o",
+				},
+			}
+			for _, c := range cases {
+				var err error
+				stdout := capturer.CaptureStdout(func() { err = KeygenAction(c.args, c.opts) })
+				So(err, ShouldNotBeNil)
+				So(err.Error(), ShouldContainSubstring, c.message)
+				So(stdout, ShouldBeEmpty)
+			}
+			So(len(mock.encryptCalls), ShouldEqual, 0)
+		})
+
 		Convey("returns a KMS failure and creates no output file", func() {
 			mock.encryptErr = errors.New("boom")
-			err := KeygenAction(nil, "alias/test", "us-east-1", outFile, false, false)
+			err := KeygenAction(nil, KeygenOptions{KMSKeyID: "alias/test", AWSRegion: "us-east-1", OutFile: outFile})
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "boom")
 			_, statErr := os.Stat(outFile)
