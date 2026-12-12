@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -32,8 +34,9 @@ func TestKeygen(t *testing.T) {
 			So(keys.PublicKey, ShouldNotEqual, keys.PrivateKey)
 		})
 
-		Convey("wraps the private key with the given KMS key", func() {
+		Convey("wraps the private key with the given KMS key, in the given region", func() {
 			So(len(mock.encryptCalls), ShouldEqual, 1)
+			So(mock.regions, ShouldResemble, []string{"us-east-1"})
 			So(*mock.encryptCalls[0].KeyId, ShouldEqual, "alias/test")
 			So(string(mock.encryptCalls[0].Plaintext), ShouldEqual, keys.PrivateKey)
 			So(keys.PrivateKeyEnc, ShouldEqual, base64.StdEncoding.EncodeToString(mockEncrypt([]byte(keys.PrivateKey))))
@@ -88,6 +91,39 @@ func TestDecryptWithoutPrivateKey(t *testing.T) {
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldEqual, "testdata/test_no_private_key.ejson has no _private_key_enc field, so it cannot be decrypted with KMS; ejsonkms keygen creates files with this field")
 			So(errors.Is(err, ErrMissingPrivateKeyEnc), ShouldBeTrue)
+		})
+	})
+}
+
+func TestDecryptFailures(t *testing.T) {
+	Convey("Decrypt with a mocked KMS client", t, func() {
+		mock, restore := setupMockKMS()
+		defer restore()
+
+		Convey("returns the error for a file it cannot read, before calling KMS", func() {
+			_, err := Decrypt(filepath.Join(t.TempDir(), "missing.ejson"), "us-east-1")
+			So(errors.Is(err, fs.ErrNotExist), ShouldBeTrue)
+			So(mock.decryptCalls, ShouldBeEmpty)
+		})
+
+		Convey("returns the error for a file that is not JSON, before calling KMS", func() {
+			path := filepath.Join(t.TempDir(), "secrets.ejson")
+			So(os.WriteFile(path, []byte("not json"), 0o600), ShouldBeNil)
+			_, err := Decrypt(path, "us-east-1")
+			var syntaxErr *json.SyntaxError
+			So(errors.As(err, &syntaxErr), ShouldBeTrue)
+			So(mock.decryptCalls, ShouldBeEmpty)
+		})
+
+		Convey("fails for a file whose secrets were encrypted for a different keypair", func() {
+			pub, _ := mockWrappedKeypair(t)
+			_, otherPrivEnc := mockWrappedKeypair(t)
+			path := writeEncryptedEjsonFile(t, pub, otherPrivEnc, map[string]string{"my_secret": "secret123"})
+
+			decrypted, err := Decrypt(path, "us-east-1")
+			So(err, ShouldNotBeNil)
+			So(decrypted, ShouldBeNil)
+			So(mock.decryptCalls, ShouldHaveLength, 1)
 		})
 	})
 }

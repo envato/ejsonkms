@@ -29,13 +29,20 @@ type fakeLibrary struct {
 
 // TestMain makes the library calls that reach KMS fail in any test that has
 // not replaced them with setupFakeLibrary, so no test calls AWS with the
-// developer's credentials.
+// developer's credentials. When the runMainEnv environment variable is 1, the
+// test binary runs the ejsonkms command instead of the tests. runMain uses
+// this.
 func TestMain(m *testing.M) {
 	generateKeys = func(string, string) (ejsonkms.EjsonKmsKeys, error) {
 		return ejsonkms.EjsonKmsKeys{}, errors.New("test reached the real KMS; use setupFakeLibrary")
 	}
 	decryptFile = func(string, string) ([]byte, error) {
 		return nil, errors.New("test reached the real KMS; use setupFakeLibrary")
+	}
+	if os.Getenv(runMainEnv) == "1" {
+		os.Args = append([]string{"ejsonkms"}, os.Args[1:]...)
+		main()
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -212,7 +219,7 @@ func TestDecryptAction(t *testing.T) {
 
 		Convey("with private, refuses a symlink at the output path, leaving it and its target alone", func() {
 			victim := filepath.Join(t.TempDir(), "victim")
-			So(os.WriteFile(victim, []byte("someone else's file\n"), 0o644), ShouldBeNil)
+			So(os.WriteFile(victim, []byte("someone else's file\n"), 0o600), ShouldBeNil)
 			So(os.Symlink(victim, outFile), ShouldBeNil)
 
 			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
@@ -384,6 +391,15 @@ func TestKeygenAction(t *testing.T) {
 			assertKeyFile(stdout)
 			So(stderr, ShouldContainSubstring, "Warning: ")
 			So(stderr, ShouldContainSubstring, "Private Key: "+fake.keys.PrivateKey+"\n")
+		})
+
+		Convey("does not print the plaintext private key when writing the output file fails", func() {
+			inMissingDir := filepath.Join(t.TempDir(), "missing", "secrets.ejson")
+			stdout, stderr, err := keygen(keygenOptions{kmsKeyID: "alias/test", outFile: inMissingDir, printPrivateKey: true})
+			So(err, ShouldNotBeNil)
+			So(fake.keygenCalls, ShouldHaveLength, 1)
+			So(stdout, ShouldBeEmpty)
+			So(stderr, ShouldNotContainSubstring, fake.keys.PrivateKey)
 		})
 
 		Convey("refuses bad input before calling KMS", func() {

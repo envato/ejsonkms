@@ -1,3 +1,7 @@
+// Package ejsonkms decrypts EJSON files whose private key is stored in the
+// file, encrypted with AWS KMS, and generates the keys for new ones. Because
+// the private key can only be decrypted through KMS, IAM permissions on the
+// KMS key control who can read the secrets.
 package ejsonkms
 
 import (
@@ -21,12 +25,12 @@ type EjsonKmsKeys struct {
 	PrivateKey string `json:"-"`
 }
 
-// Keygen generates an EJSON keypair and encrypts its private key with the
-// KMS key kmsKeyID. It returns the public key, the encrypted private key and
-// the plaintext private key, or an error if KMS cannot encrypt the key. When
-// awsRegion is empty, the region comes from the AWS environment and shared
-// config. Marshalling the result gives a new EJSON file's key fields, without
-// the plaintext key.
+// Keygen creates the keys for a new EJSON file: it generates an EJSON keypair
+// and encrypts the private key with the KMS key kmsKeyID. Marshalling the
+// result gives the new file's key fields, without the plaintext key. When
+// awsRegion is empty, the region comes from the AWS environment variables and
+// shared config. It returns an error if the keypair cannot be generated, the
+// AWS config or credentials cannot be loaded, or KMS cannot encrypt the key.
 func Keygen(kmsKeyID, awsRegion string) (EjsonKmsKeys, error) {
 	var ejsonKmsKeys EjsonKmsKeys
 	pub, priv, err := ejson.GenerateKeypair()

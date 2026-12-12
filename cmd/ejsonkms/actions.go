@@ -21,6 +21,9 @@ var (
 	decryptFile  = ejsonkms.Decrypt
 )
 
+// encryptAction runs the encrypt command: it encrypts, in place, every
+// secret not yet encrypted in each EJSON file named in args. It needs no
+// KMS access, since only the public key in each file is used.
 func encryptAction(args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("at least one file path must be given")
@@ -50,6 +53,10 @@ type decryptOptions struct {
 	private bool
 }
 
+// decryptAction runs the decrypt command: it decrypts the EJSON file named by
+// args[0] and writes the result to opts.outFile or stdout. Before calling
+// KMS, it returns an error if args does not name exactly one file, or if
+// opts.outFile is the file being decrypted.
 func decryptAction(args []string, opts decryptOptions) error {
 	if len(args) != 1 {
 		return fmt.Errorf("exactly one file path must be given")
@@ -118,7 +125,7 @@ func writeDecryptedOutput(outFile string, decrypted []byte, private bool) error 
 	if err != nil {
 		return err
 	}
-	regular, err := prepareDecryptOutput(target, outFile)
+	regular, err := checkDecryptOutput(target, outFile)
 	if err == nil && regular {
 		err = target.Truncate(0)
 	}
@@ -145,10 +152,10 @@ func openAndWrite(path string, flag int, perm os.FileMode, contents []byte) erro
 	return err
 }
 
-// prepareDecryptOutput checks that target, opened at outFile, is somewhere
+// checkDecryptOutput checks that target, opened at outFile, is somewhere
 // decrypt may write secrets, and reports whether it is a regular file, which
 // needs truncating before the secrets are written.
-func prepareDecryptOutput(target *os.File, outFile string) (regular bool, err error) {
+func checkDecryptOutput(target *os.File, outFile string) (regular bool, err error) {
 	info, err := target.Stat()
 	if err != nil {
 		return false, err
@@ -197,7 +204,10 @@ type keygenOptions struct {
 // new EJSON file, holding the public key and the KMS-encrypted private key,
 // to opts.outFile or stdout. args are the command's positional arguments.
 // Before calling KMS, it returns an error if args is not empty, if
-// opts.kmsKeyID is empty, or if opts.force is set without opts.outFile.
+// opts.kmsKeyID is empty, if opts.force is set without opts.outFile, or if
+// opts.outFile already exists and opts.force is not set. A file descriptor
+// path, or a character device such as /dev/null, is not refused as an
+// existing file.
 func keygenAction(args []string, opts keygenOptions) error {
 	if len(args) > 0 {
 		return fmt.Errorf("keygen does not take a file name, but got %q; to write to a file, use -o <file>", args)

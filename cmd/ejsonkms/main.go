@@ -1,3 +1,6 @@
+// Command ejsonkms manages EJSON files whose private key is encrypted with
+// AWS KMS: it generates the keys for a new file, encrypts its secrets,
+// decrypts it, and prints its environment secrets as shell variables.
 package main
 
 import (
