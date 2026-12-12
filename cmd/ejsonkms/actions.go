@@ -73,16 +73,22 @@ func sameFile(a, b string) bool {
 	return os.SameFile(aInfo, bInfo)
 }
 
-// writeDecryptedOutput writes decrypted secrets to outFile so that only its
-// owner can read them, whatever was at that path before. It writes a new
-// 0600 file beside outFile and renames it into place, so the secrets never
-// take on an existing file's permissions or follow a symlink planted at the
-// path. A file descriptor path such as /dev/stdout, and any other path that
-// exists but is not a regular file, such as a pipe, is written to directly:
-// renaming over it would replace the descriptor, device or pipe itself
-// instead of sending the output to it.
+// geteuid returns the effective user ID of this process. Tests replace it to
+// act as another user.
+var geteuid = os.Geteuid
+
+// writeDecryptedOutput writes decrypted secrets to outFile. A file
+// descriptor path such as /dev/stdout is written to as it is. Any other path
+// is opened in place: a new file is created readable only by its owner, and
+// an existing regular file is written only if no one else has access to it,
+// keeping its owner and group. On Unix-like systems it refuses four things
+// before writing anything: a symbolic link at the path; a named pipe or any
+// other file that is neither a regular file nor a character device such as
+// /dev/null; a file owned by another user, unless running as root; and a
+// file its group or other users can access, since they may already have it
+// open and would see the secrets through that open file.
 func writeDecryptedOutput(outFile string, decrypted []byte) error {
-	if writesToDescriptor(outFile) || existsAndIsNotRegular(outFile) {
+	if writesToDescriptor(outFile) {
 		target, err := os.OpenFile(outFile, os.O_WRONLY|os.O_TRUNC, 0)
 		if err != nil {
 			return err
@@ -94,21 +100,51 @@ func writeDecryptedOutput(outFile string, decrypted []byte) error {
 		return err
 	}
 
-	temp, err := os.CreateTemp(filepath.Dir(outFile), ".ejsonkms-decrypt-*")
+	target, err := openDecryptOutput(outFile)
 	if err != nil {
 		return err
 	}
-	_, err = temp.Write(decrypted)
-	if cerr := temp.Close(); err == nil {
-		err = cerr
+	regular, err := prepareDecryptOutput(target, outFile)
+	if err == nil && regular {
+		err = target.Truncate(0)
 	}
 	if err == nil {
-		err = os.Rename(temp.Name(), outFile)
+		_, err = target.Write(decrypted)
 	}
-	if err != nil {
-		_ = os.Remove(temp.Name())
+	if cerr := target.Close(); err == nil {
+		err = cerr
 	}
 	return err
+}
+
+// prepareDecryptOutput checks that target, opened at outFile, is somewhere
+// decrypt may write secrets, and reports whether it is a regular file, which
+// needs truncating before the secrets are written.
+func prepareDecryptOutput(target *os.File, outFile string) (regular bool, err error) {
+	info, err := target.Stat()
+	if err != nil {
+		return false, err
+	}
+	mode := info.Mode()
+	if mode&os.ModeCharDevice != 0 {
+		return false, nil
+	}
+	if !mode.IsRegular() {
+		return false, notRegularFileError(outFile)
+	}
+	if owner, ok := fileOwner(info); ok && owner != geteuid() && geteuid() != 0 {
+		return false, fmt.Errorf("%s belongs to another user; decrypt will not write secrets into a file someone else controls", outFile)
+	}
+	if perm := mode.Perm(); hasUnixPermissions && perm&0o077 != 0 {
+		return false, fmt.Errorf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, perm)
+	}
+	return true, nil
+}
+
+// notRegularFileError returns the error for an outFile that is neither a
+// regular file nor a character device.
+func notRegularFileError(outFile string) error {
+	return fmt.Errorf("%s is not a regular file; decrypt writes secrets only to a regular file, a device such as /dev/null, or /dev/stdout", outFile)
 }
 
 // keygenOptions are the settings for keygenAction, one field per keygen flag.
@@ -217,13 +253,6 @@ func writesToDescriptor(path string) bool {
 		return true
 	}
 	return false
-}
-
-// existsAndIsNotRegular reports whether path exists and leads to something
-// other than a regular file, such as a device or a pipe.
-func existsAndIsNotRegular(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.Mode().IsRegular()
 }
 
 // errOutputExists is the error keygenAction wraps when its output file
