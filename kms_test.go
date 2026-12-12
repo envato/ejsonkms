@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	. "github.com/smartystreets/goconvey/convey"
@@ -58,6 +59,33 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			_, err := decryptPrivateKeyWithKMS("YWJj", "us-east-1")
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "unable to decrypt parameter: boom")
+		})
+
+		Convey("every KMS call has a deadline", func() {
+			enc, err := encryptPrivateKeyWithKMS("k", "alias/test", "us-east-1")
+			So(err, ShouldBeNil)
+			_, err = decryptPrivateKeyWithKMS(enc, "us-east-1")
+			So(err, ShouldBeNil)
+			So(mock.hadDeadline, ShouldResemble, []bool{true, true})
+		})
+
+		Convey("a KMS endpoint that never replies", func() {
+			original := kmsTimeout
+			kmsTimeout = 20 * time.Millisecond
+			defer func() { kmsTimeout = original }()
+			mock.hang = true
+
+			Convey("fails encrypt once the timeout passes", func() {
+				_, err := encryptPrivateKeyWithKMS("k", "alias/test", "us-east-1")
+				So(err, ShouldNotBeNil)
+				So(err.Error(), ShouldEqual, "unable to encrypt parameter: no response from KMS within 20ms")
+			})
+
+			Convey("fails decrypt once the timeout passes", func() {
+				_, err := decryptPrivateKeyWithKMS("YWJj", "us-east-1")
+				So(err, ShouldNotBeNil)
+				So(err.Error(), ShouldEqual, "unable to decrypt parameter: no response from KMS within 20ms")
+			})
 		})
 
 		Convey("invalid base64 ciphertext is rejected before calling KMS", func() {

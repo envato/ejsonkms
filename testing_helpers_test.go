@@ -68,19 +68,38 @@ func requireLocalKMS(t *testing.T) {
 
 // mockKMSClient is an in-process stand-in for KMS. Encrypt returns the
 // plaintext as the ciphertext and Decrypt returns the ciphertext as the
-// plaintext, so the two round-trip. Every call is recorded, as is the
-// region each client was requested for.
+// plaintext, so the two round-trip. It records every call, the region each
+// client was requested for, and whether each call's context had a deadline.
+// With hang set, each call waits until its context ends, like an endpoint
+// that never replies.
 type mockKMSClient struct {
 	regions      []string
 	encryptCalls []*kms.EncryptInput
 	decryptCalls []*kms.DecryptInput
+	hadDeadline  []bool
+	hang         bool
 	factoryErr   error
 	encryptErr   error
 	decryptErr   error
 }
 
-func (m *mockKMSClient) Encrypt(_ context.Context, input *kms.EncryptInput, _ ...func(*kms.Options)) (*kms.EncryptOutput, error) {
+// await records whether ctx has a deadline. With hang set, it then waits
+// for ctx to end and returns ctx's error.
+func (m *mockKMSClient) await(ctx context.Context) error {
+	_, ok := ctx.Deadline()
+	m.hadDeadline = append(m.hadDeadline, ok)
+	if !m.hang {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (m *mockKMSClient) Encrypt(ctx context.Context, input *kms.EncryptInput, _ ...func(*kms.Options)) (*kms.EncryptOutput, error) {
 	m.encryptCalls = append(m.encryptCalls, input)
+	if err := m.await(ctx); err != nil {
+		return nil, err
+	}
 	if m.encryptErr != nil {
 		return nil, m.encryptErr
 	}
@@ -90,8 +109,11 @@ func (m *mockKMSClient) Encrypt(_ context.Context, input *kms.EncryptInput, _ ..
 	}, nil
 }
 
-func (m *mockKMSClient) Decrypt(_ context.Context, input *kms.DecryptInput, _ ...func(*kms.Options)) (*kms.DecryptOutput, error) {
+func (m *mockKMSClient) Decrypt(ctx context.Context, input *kms.DecryptInput, _ ...func(*kms.Options)) (*kms.DecryptOutput, error) {
 	m.decryptCalls = append(m.decryptCalls, input)
+	if err := m.await(ctx); err != nil {
+		return nil, err
+	}
 	if m.decryptErr != nil {
 		return nil, m.decryptErr
 	}
