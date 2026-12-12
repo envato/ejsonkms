@@ -71,7 +71,7 @@ func TestKeygenActionForceSymlink(t *testing.T) {
 
 		dir := t.TempDir()
 		target := filepath.Join(dir, "target.ejson")
-		So(os.WriteFile(target, []byte("someone else's file\n"), 0o600), ShouldBeNil)
+		So(os.WriteFile(target, []byte("old keys\n"), 0o600), ShouldBeNil)
 		link := filepath.Join(dir, "secrets.ejson")
 		So(os.Symlink(target, link), ShouldBeNil)
 
@@ -80,12 +80,11 @@ func TestKeygenActionForceSymlink(t *testing.T) {
 			err = keygenAction(nil, keygenOptions{kmsKeyID: "alias/test", outFile: link, force: true})
 		})
 
-		Convey("refuses it, leaving the link and its target alone", func() {
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, link+" is a symbolic link")
+		Convey("writes through the link to its target, keeping the link", func() {
+			So(err, ShouldBeNil)
 			contents, readErr := os.ReadFile(target)
 			So(readErr, ShouldBeNil)
-			So(string(contents), ShouldEqual, "someone else's file\n")
+			So(string(contents), ShouldContainSubstring, `"_public_key"`)
 			info, statErr := os.Lstat(link)
 			So(statErr, ShouldBeNil)
 			So(info.Mode()&os.ModeSymlink, ShouldNotEqual, 0)

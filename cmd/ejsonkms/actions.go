@@ -253,20 +253,15 @@ func keygenAction(args []string, opts keygenOptions) error {
 
 // writeKeygenOutput writes a new EJSON file's contents to outFile. Unless
 // force is set, it refuses to replace an existing file, since the new file
-// holds only the new keys and the secrets in the old one would be lost. With
-// force, it refuses a symbolic link at outFile on Unix-like systems, rather
-// than replacing the contents of whatever the link points to.
+// holds only the new keys and the secrets in the old one would be lost.
 func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if force {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC | oNoFollow
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	}
 	target, err := os.OpenFile(outFile, flags, 0o666)
 	if errors.Is(err, fs.ErrExist) {
 		return existingKeygenOutputError(outFile)
-	}
-	if isSymlinkRefusal(err) {
-		return fmt.Errorf("%s is a symbolic link; keygen --force does not write through a link, so name the file it points to", outFile)
 	}
 	if err != nil {
 		return err
