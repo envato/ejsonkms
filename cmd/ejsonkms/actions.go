@@ -21,12 +21,23 @@ var (
 	decryptFile  = ejsonkms.Decrypt
 )
 
+// decryptEjsonFile decrypts the EJSON file at path, for decrypt and env. For
+// a file with no _private_key_enc field, the error also says how to create a
+// file that has one.
+func decryptEjsonFile(path, awsRegion string) ([]byte, error) {
+	decrypted, err := decryptFile(path, awsRegion)
+	if errors.Is(err, ejsonkms.ErrMissingPrivateKeyEnc) {
+		return nil, fmt.Errorf("%w; files created by ejsonkms keygen have this field", err)
+	}
+	return decrypted, err
+}
+
 // encryptAction runs the encrypt command: it encrypts, in place, every
 // secret not yet encrypted in each EJSON file named in args. It needs no
 // KMS access, since only the public key in each file is used.
 func encryptAction(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("at least one file path must be given")
+		return errors.New("encrypt needs at least one EJSON file, as in: ejsonkms encrypt secrets.ejson")
 	}
 	for _, filePath := range args {
 		n, err := ejson.EncryptFileInPlace(filePath)
@@ -58,8 +69,11 @@ type decryptOptions struct {
 // KMS, it returns an error if args does not name exactly one file, or if
 // opts.outFile is the file being decrypted.
 func decryptAction(args []string, opts decryptOptions) error {
-	if len(args) != 1 {
-		return fmt.Errorf("exactly one file path must be given")
+	if len(args) < 1 || args[0] == "" {
+		return errors.New("decrypt needs the EJSON file to read, as in: ejsonkms decrypt secrets.ejson")
+	}
+	if len(args) > 1 {
+		return fmt.Errorf("decrypt reads one EJSON file, but got %q; put any flags before the file name", args)
 	}
 	ejsonFilePath := args[0]
 	outFile := opts.outFile
@@ -68,7 +82,7 @@ func decryptAction(args []string, opts decryptOptions) error {
 		return fmt.Errorf("%s is the file being decrypted; writing to it would replace the encrypted secrets with plaintext", outFile)
 	}
 
-	decrypted, err := decryptFile(ejsonFilePath, opts.awsRegion)
+	decrypted, err := decryptEjsonFile(ejsonFilePath, opts.awsRegion)
 	if err != nil {
 		return err
 	}
@@ -380,19 +394,19 @@ func envAction(args []string, opts envOptions) error {
 		exportFunc = ejson2env.ExportQuiet
 	}
 
-	decrypted, err := decryptFile(ejsonFilePath, opts.awsRegion)
+	decrypted, err := decryptEjsonFile(ejsonFilePath, opts.awsRegion)
 	if err != nil {
 		return err
 	}
 
 	var secrets map[string]interface{}
 	if err := json.Unmarshal(decrypted, &secrets); err != nil {
-		return fmt.Errorf("could not parse decrypted JSON: %w", err)
+		return fmt.Errorf("unable to parse the decrypted JSON: %w", err)
 	}
 
 	envValues, err := ejson2env.ExtractEnv(secrets)
 	if err != nil && !ejson2env.IsEnvError(err) {
-		return fmt.Errorf("could not load environment from file: %w", err)
+		return fmt.Errorf("unable to read the environment section: %w", err)
 	}
 
 	exportFunc(os.Stdout, envValues)

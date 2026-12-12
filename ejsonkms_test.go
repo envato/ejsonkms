@@ -89,7 +89,7 @@ func TestDecryptWithoutPrivateKey(t *testing.T) {
 		Convey("should fail before calling KMS", func() {
 			So(len(mock.decryptCalls), ShouldEqual, 0)
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldEqual, "testdata/test_no_private_key.ejson has no _private_key_enc field, so it cannot be decrypted with KMS; ejsonkms keygen creates files with this field")
+			So(err.Error(), ShouldEqual, "testdata/test_no_private_key.ejson: no _private_key_enc field, so it cannot be decrypted with KMS")
 			So(errors.Is(err, ErrMissingPrivateKeyEnc), ShouldBeTrue)
 		})
 	})
@@ -110,9 +110,20 @@ func TestDecryptFailures(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "secrets.ejson")
 			So(os.WriteFile(path, []byte("not json"), 0o600), ShouldBeNil)
 			_, err := Decrypt(path, "us-east-1")
+			So(err.Error(), ShouldStartWith, path+": not valid JSON: ")
 			var syntaxErr *json.SyntaxError
 			So(errors.As(err, &syntaxErr), ShouldBeTrue)
 			So(mock.decryptCalls, ShouldBeEmpty)
+		})
+
+		Convey("names the file when KMS fails", func() {
+			pub, privEnc := mockWrappedKeypair(t)
+			path := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"my_secret": "secret123"})
+			mock.decryptErr = errors.New("boom")
+
+			_, err := Decrypt(path, "us-east-1")
+			So(err.Error(), ShouldEqual, path+": unable to decrypt private key: boom")
+			So(errors.Is(err, mock.decryptErr), ShouldBeTrue)
 		})
 
 		Convey("fails for a file whose secrets were encrypted for a different keypair", func() {
@@ -122,6 +133,7 @@ func TestDecryptFailures(t *testing.T) {
 
 			decrypted, err := Decrypt(path, "us-east-1")
 			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldStartWith, path+": ")
 			So(decrypted, ShouldBeNil)
 			So(mock.decryptCalls, ShouldHaveLength, 1)
 		})

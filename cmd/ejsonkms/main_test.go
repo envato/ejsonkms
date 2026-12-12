@@ -52,7 +52,7 @@ func TestExitStatus(t *testing.T) {
 		args    []string
 		message string
 	}{
-		{"env", []string{"env", ejsonFile}, "error: "},
+		{"env", []string{"env", ejsonFile}, "Environment export failed: "},
 		{"decrypt", []string{"decrypt", ejsonFile}, "Decryption failed: "},
 		{"keygen", []string{"keygen", "--kms-key-id", "alias/test"}, "Key generation failed: "},
 		{"encrypt", []string{"encrypt", filepath.Join(t.TempDir(), "missing.ejson")}, "Encryption failed: "},

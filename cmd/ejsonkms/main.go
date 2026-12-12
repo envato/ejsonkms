@@ -14,10 +14,13 @@ import (
 // its default -X main.version linker flag. Other builds report "dev".
 var version = "dev"
 
-// fail prints the error message to stderr, then ends execution.
-func fail(err error) {
-	fmt.Fprintf(os.Stderr, "error: %s\n", err)
-	os.Exit(1)
+// exitOnFailure exits with status 1 when err is not nil, after printing
+// "<what> failed: <err>" to stderr.
+func exitOnFailure(what string, err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, what+" failed:", err)
+		os.Exit(1)
+	}
 }
 
 // decryptCommand, keygenCommand and envCommand run the decrypt, keygen and env
@@ -31,7 +34,7 @@ var (
 
 func main() {
 	if err := newApp().Run(os.Args); err != nil {
-		fmt.Fprintln(os.Stderr, "Unexpected failure:", err)
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
@@ -49,10 +52,7 @@ func newApp() *cli.App {
 			Name:  "encrypt",
 			Usage: "(re-)encrypt one or more EJSON files",
 			Action: func(c *cli.Context) {
-				if err := encryptAction(c.Args()); err != nil {
-					fmt.Fprintln(os.Stderr, "Encryption failed:", err)
-					os.Exit(1)
-				}
+				exitOnFailure("Encryption", encryptAction(c.Args()))
 			},
 		},
 		{
@@ -61,7 +61,7 @@ func newApp() *cli.App {
 			Flags: []cli.Flag{
 				cli.StringFlag{
 					Name:  "o",
-					Usage: "print output to the provided file, rather than stdout",
+					Usage: "write the decrypted file to this path, rather than stdout",
 				},
 				cli.BoolFlag{
 					Name:  "private",
@@ -69,7 +69,7 @@ func newApp() *cli.App {
 				},
 				cli.StringFlag{
 					Name:   "aws-region",
-					Usage:  "AWS Region",
+					Usage:  "AWS region of the KMS key",
 					EnvVar: "AWS_REGION,AWS_DEFAULT_REGION",
 				},
 			},
@@ -79,10 +79,7 @@ func newApp() *cli.App {
 					outFile:   c.String("o"),
 					private:   c.Bool("private"),
 				})
-				if err != nil {
-					fmt.Fprintln(os.Stderr, "Decryption failed:", err)
-					os.Exit(1)
-				}
+				exitOnFailure("Decryption", err)
 			},
 		},
 		{
@@ -91,16 +88,16 @@ func newApp() *cli.App {
 			Flags: []cli.Flag{
 				cli.StringFlag{
 					Name:  "kms-key-id",
-					Usage: "KMS Key ID to encrypt the private key with",
+					Usage: "the KMS key to encrypt the private key with: its ID, ARN or alias",
 				},
 				cli.StringFlag{
 					Name:   "aws-region",
-					Usage:  "AWS Region",
+					Usage:  "AWS region of the KMS key",
 					EnvVar: "AWS_REGION,AWS_DEFAULT_REGION",
 				},
 				cli.StringFlag{
 					Name:  "o",
-					Usage: "write EJSON file to a file rather than stdout",
+					Usage: "write the new EJSON file to this path, rather than stdout",
 				},
 				cli.BoolFlag{
 					Name:  "print-private-key",
@@ -119,10 +116,7 @@ func newApp() *cli.App {
 					printPrivateKey: c.Bool("print-private-key"),
 					force:           c.Bool("force"),
 				})
-				if err != nil {
-					fmt.Fprintln(os.Stderr, "Key generation failed:", err)
-					os.Exit(1)
-				}
+				exitOnFailure("Key generation", err)
 			},
 		},
 		{
@@ -131,11 +125,11 @@ func newApp() *cli.App {
 			Flags: []cli.Flag{
 				cli.BoolFlag{
 					Name:  "quiet, q",
-					Usage: "Suppress export statement",
+					Usage: "print name=value lines, without the export keyword",
 				},
 				cli.StringFlag{
 					Name:   "aws-region",
-					Usage:  "AWS Region",
+					Usage:  "AWS region of the KMS key",
 					EnvVar: "AWS_REGION,AWS_DEFAULT_REGION",
 				},
 			},
@@ -144,9 +138,7 @@ func newApp() *cli.App {
 					awsRegion: c.String("aws-region"),
 					quiet:     c.Bool("quiet"),
 				})
-				if err != nil {
-					fail(err)
-				}
+				exitOnFailure("Environment export", err)
 			},
 		},
 	}
