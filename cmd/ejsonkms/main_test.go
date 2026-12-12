@@ -87,6 +87,14 @@ func TestDecryptFlags(t *testing.T) {
 		}
 	})
 
+	t.Run("--private sets private", func(t *testing.T) {
+		_, opts := runDecrypt(t, "-o", "secrets.json", "--private", "secrets.ejson")
+		want := decryptOptions{outFile: "secrets.json", private: true}
+		if opts != want {
+			t.Errorf("options = %+v, want %+v", opts, want)
+		}
+	})
+
 	t.Run("the region falls back to AWS_REGION and the output stays on stdout", func(t *testing.T) {
 		t.Setenv("AWS_REGION", "eu-west-1")
 		_, opts := runDecrypt(t, "secrets.ejson")

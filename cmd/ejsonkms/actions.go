@@ -45,6 +45,10 @@ type decryptOptions struct {
 	// outFile is the path to write the decrypted secrets to. When empty, they
 	// are written to stdout.
 	outFile string
+	// private makes a new outFile readable only by its owner, and refuses an
+	// outFile that other users could read or control; writeDecryptedOutput
+	// lists the cases.
+	private bool
 }
 
 func decryptAction(args []string, opts decryptOptions) error {
@@ -67,7 +71,7 @@ func decryptAction(args []string, opts decryptOptions) error {
 		_, err = os.Stdout.Write(decrypted)
 		return err
 	}
-	return writeDecryptedOutput(outFile, decrypted)
+	return writeDecryptedOutput(outFile, decrypted, opts.private)
 }
 
 // sameFile reports whether paths a and b both exist and name the same file,
@@ -90,26 +94,25 @@ func sameFile(a, b string) bool {
 var geteuid = os.Geteuid
 
 // writeDecryptedOutput writes decrypted secrets to outFile. A file
-// descriptor path such as /dev/stdout is written to as it is. Any other path
-// is opened in place: a new file is created readable only by its owner, and
-// an existing regular file is written only if no one else has access to it,
-// keeping its owner and group. On Unix-like systems it refuses four things
-// before writing anything: a symbolic link at the path; a named pipe or any
-// other file that is neither a regular file nor a character device such as
-// /dev/null; a file owned by another user, unless running as root; and a
-// file its group or other users can access, since they may already have it
-// open and would see the secrets through that open file.
-func writeDecryptedOutput(outFile string, decrypted []byte) error {
+// descriptor path such as /dev/stdout is always written to directly.
+// Without private, outFile is opened as os.Create opens it: a symbolic link
+// at the path is followed, a new file gets mode 0666 less the umask, and an
+// existing file keeps its permissions.
+//
+// With private, on Unix-like systems, a new file is created readable only
+// by its owner, and an existing regular file is written in place, keeping
+// its owner and group. The path is refused, before anything is written, if
+// it is a symbolic link; a named pipe or any other file that is neither a
+// regular file nor a character device such as /dev/null; a file owned by
+// another user, unless running as root; or a file its group or other users
+// can access, since they may already have it open and would see the secrets
+// through that open file.
+func writeDecryptedOutput(outFile string, decrypted []byte, private bool) error {
 	if writesToDescriptor(outFile) {
-		target, err := os.OpenFile(outFile, os.O_WRONLY|os.O_TRUNC, 0)
-		if err != nil {
-			return err
-		}
-		_, err = target.Write(decrypted)
-		if cerr := target.Close(); err == nil {
-			err = cerr
-		}
-		return err
+		return openAndWrite(outFile, os.O_WRONLY|os.O_TRUNC, 0, decrypted)
+	}
+	if !private {
+		return openAndWrite(outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666, decrypted)
 	}
 
 	target, err := openDecryptOutput(outFile)
@@ -123,6 +126,20 @@ func writeDecryptedOutput(outFile string, decrypted []byte) error {
 	if err == nil {
 		_, err = target.Write(decrypted)
 	}
+	if cerr := target.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// openAndWrite opens path with flag and perm, writes contents to it, and
+// returns any error from opening, writing or closing it.
+func openAndWrite(path string, flag int, perm os.FileMode, contents []byte) error {
+	target, err := os.OpenFile(path, flag, perm)
+	if err != nil {
+		return err
+	}
+	_, err = target.Write(contents)
 	if cerr := target.Close(); err == nil {
 		err = cerr
 	}

@@ -60,6 +60,10 @@ func newApp() *cli.App {
 					Name:  "o",
 					Usage: "print output to the provided file, rather than stdout",
 				},
+				cli.BoolFlag{
+					Name:  "private",
+					Usage: "keep the -o file private: on Unix-like systems, create it readable only by its owner, and refuse a symlink, named pipe, another user's file, or a file others can access",
+				},
 				cli.StringFlag{
 					Name:   "aws-region",
 					Usage:  "AWS Region",
@@ -70,6 +74,7 @@ func newApp() *cli.App {
 				err := decryptCommand(c.Args(), decryptOptions{
 					awsRegion: c.String("aws-region"),
 					outFile:   c.String("o"),
+					private:   c.Bool("private"),
 				})
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "Decryption failed:", err)
