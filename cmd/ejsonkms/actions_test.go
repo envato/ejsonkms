@@ -133,13 +133,6 @@ func TestDecryptAction(t *testing.T) {
 		path := writeEjsonFile(t, map[string]any{"_public_key": strings.Repeat("a", 64)})
 		outFile := filepath.Join(t.TempDir(), "decrypted.json")
 
-		// tempFilesIn lists the decrypt temporary files left in dir.
-		tempFilesIn := func(dir string) []string {
-			matches, err := filepath.Glob(filepath.Join(dir, ".ejsonkms-decrypt-*"))
-			So(err, ShouldBeNil)
-			return matches
-		}
-
 		Convey("rejects a call without exactly one file", func() {
 			So(decryptAction(nil, "us-east-1", ""), ShouldNotBeNil)
 			So(decryptAction([]string{path, path}, "us-east-1", ""), ShouldNotBeNil)
@@ -165,35 +158,79 @@ func TestDecryptAction(t *testing.T) {
 			So(info.Mode().Perm()&0o077, ShouldEqual, 0)
 		})
 
-		Convey("replaces an existing world-readable output file with one only its owner can read", func() {
+		Convey("writes into an existing world-readable file in place, removing other users' access", func() {
 			So(os.WriteFile(outFile, []byte(strings.Repeat("old contents\n", 400)), 0o600), ShouldBeNil)
 			So(os.Chmod(outFile, 0o644), ShouldBeNil)
+			link := filepath.Join(filepath.Dir(outFile), "hard-link.json")
+			So(os.Link(outFile, link), ShouldBeNil)
+			before, err := os.Stat(outFile)
+			So(err, ShouldBeNil)
 
 			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
 
 			contents, err := os.ReadFile(outFile)
 			So(err, ShouldBeNil)
 			So(string(contents), ShouldEqual, string(fake.decrypted))
-			info, err := os.Stat(outFile)
+			after, err := os.Stat(outFile)
 			So(err, ShouldBeNil)
-			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
-			So(tempFilesIn(filepath.Dir(outFile)), ShouldBeEmpty)
+			So(after.Mode().Perm(), ShouldEqual, os.FileMode(0o640))
+			So(os.SameFile(before, after), ShouldBeTrue)
+			linked, err := os.ReadFile(link)
+			So(err, ShouldBeNil)
+			So(string(linked), ShouldEqual, string(fake.decrypted))
 		})
 
-		Convey("replaces a symlink at the output path instead of writing through it", func() {
+		Convey("keeps a group-readable file's group access", func() {
+			So(os.WriteFile(outFile, []byte("old\n"), 0o600), ShouldBeNil)
+			So(os.Chmod(outFile, 0o640), ShouldBeNil)
+
+			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+
+			info, err := os.Stat(outFile)
+			So(err, ShouldBeNil)
+			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o640))
+		})
+
+		Convey("refuses a symlink at the output path, leaving it and its target alone", func() {
 			victim := filepath.Join(t.TempDir(), "victim")
 			So(os.WriteFile(victim, []byte("someone else's file\n"), 0o644), ShouldBeNil)
 			So(os.Symlink(victim, outFile), ShouldBeNil)
 
-			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+			err := decryptAction([]string{path}, "us-east-1", outFile)
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, outFile+" is a symbolic link")
 
 			victimContents, err := os.ReadFile(victim)
 			So(err, ShouldBeNil)
 			So(string(victimContents), ShouldEqual, "someone else's file\n")
 			info, err := os.Lstat(outFile)
 			So(err, ShouldBeNil)
-			So(info.Mode().IsRegular(), ShouldBeTrue)
-			So(info.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
+			So(info.Mode()&os.ModeSymlink, ShouldNotEqual, 0)
+		})
+
+		Convey("with a file owned by another user", func() {
+			existing := "another user's contents\n"
+			So(os.WriteFile(outFile, []byte(existing), 0o600), ShouldBeNil)
+			original := geteuid
+			defer func() { geteuid = original }()
+
+			Convey("refuses to write into it", func() {
+				geteuid = func() int { return os.Geteuid() + 1 }
+				err := decryptAction([]string{path}, "us-east-1", outFile)
+				So(err, ShouldNotBeNil)
+				So(err.Error(), ShouldContainSubstring, outFile+" belongs to another user")
+				contents, readErr := os.ReadFile(outFile)
+				So(readErr, ShouldBeNil)
+				So(string(contents), ShouldEqual, existing)
+			})
+
+			Convey("writes into it when running as root", func() {
+				geteuid = func() int { return 0 }
+				So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+				contents, err := os.ReadFile(outFile)
+				So(err, ShouldBeNil)
+				So(string(contents), ShouldEqual, string(fake.decrypted))
+			})
 		})
 
 		Convey("writes through a file descriptor path that leads to a regular file", func() {
@@ -209,7 +246,7 @@ func TestDecryptAction(t *testing.T) {
 			So(string(contents), ShouldEqual, string(fake.decrypted))
 		})
 
-		Convey("writes directly to an output path that is not a regular file", func() {
+		Convey("writes to a character device such as /dev/null", func() {
 			So(decryptAction([]string{path}, "us-east-1", os.DevNull), ShouldBeNil)
 			info, err := os.Stat(os.DevNull)
 			So(err, ShouldBeNil)
