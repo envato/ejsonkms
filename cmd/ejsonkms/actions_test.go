@@ -27,6 +27,19 @@ type fakeLibrary struct {
 	decryptErr   error
 }
 
+// TestMain makes the library calls that reach KMS fail in any test that has
+// not replaced them with setupFakeLibrary, so no test calls AWS with the
+// developer's credentials.
+func TestMain(m *testing.M) {
+	generateKeys = func(string, string) (ejsonkms.EjsonKmsKeys, error) {
+		return ejsonkms.EjsonKmsKeys{}, errors.New("test reached the real KMS; use setupFakeLibrary")
+	}
+	decryptFile = func(string, string) ([]byte, error) {
+		return nil, errors.New("test reached the real KMS; use setupFakeLibrary")
+	}
+	os.Exit(m.Run())
+}
+
 // setupFakeLibrary routes generateKeys and decryptFile to the returned fake
 // until restore is called.
 func setupFakeLibrary() (fake *fakeLibrary, restore func()) {
@@ -134,21 +147,21 @@ func TestDecryptAction(t *testing.T) {
 		outFile := filepath.Join(t.TempDir(), "decrypted.json")
 
 		Convey("rejects a call without exactly one file", func() {
-			So(decryptAction(nil, "us-east-1", ""), ShouldNotBeNil)
-			So(decryptAction([]string{path, path}, "us-east-1", ""), ShouldNotBeNil)
+			So(decryptAction(nil, decryptOptions{awsRegion: "us-east-1"}), ShouldNotBeNil)
+			So(decryptAction([]string{path, path}, decryptOptions{awsRegion: "us-east-1"}), ShouldNotBeNil)
 			So(fake.decryptCalls, ShouldBeEmpty)
 		})
 
 		Convey("decrypts the file in the given region and writes it to stdout", func() {
 			var err error
-			out := capturer.CaptureStdout(func() { err = decryptAction([]string{path}, "us-east-1", "") })
+			out := capturer.CaptureStdout(func() { err = decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1"}) })
 			So(err, ShouldBeNil)
 			So(out, ShouldEqual, string(fake.decrypted))
 			So(fake.decryptCalls, ShouldResemble, [][2]string{{path, "us-east-1"}})
 		})
 
 		Convey("creates a new output file readable only by its owner", func() {
-			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile}), ShouldBeNil)
 
 			contents, err := os.ReadFile(outFile)
 			So(err, ShouldBeNil)
@@ -165,7 +178,7 @@ func TestDecryptAction(t *testing.T) {
 			before, err := os.Stat(outFile)
 			So(err, ShouldBeNil)
 
-			So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile}), ShouldBeNil)
 
 			contents, err := os.ReadFile(outFile)
 			So(err, ShouldBeNil)
@@ -184,7 +197,7 @@ func TestDecryptAction(t *testing.T) {
 				So(os.WriteFile(outFile, []byte("old contents\n"), 0o600), ShouldBeNil)
 				So(os.Chmod(outFile, mode), ShouldBeNil)
 
-				err := decryptAction([]string{path}, "us-east-1", outFile)
+				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile})
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldEqual, fmt.Sprintf("%s gives other users access (mode %#o), and they may already have it open; delete it, then run decrypt again", outFile, mode))
 
@@ -202,7 +215,7 @@ func TestDecryptAction(t *testing.T) {
 			So(os.WriteFile(victim, []byte("someone else's file\n"), 0o644), ShouldBeNil)
 			So(os.Symlink(victim, outFile), ShouldBeNil)
 
-			err := decryptAction([]string{path}, "us-east-1", outFile)
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile})
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, outFile+" is a symbolic link")
 
@@ -222,7 +235,7 @@ func TestDecryptAction(t *testing.T) {
 
 			Convey("refuses to write into it", func() {
 				geteuid = func() int { return os.Geteuid() + 1 }
-				err := decryptAction([]string{path}, "us-east-1", outFile)
+				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile})
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldContainSubstring, outFile+" belongs to another user")
 				contents, readErr := os.ReadFile(outFile)
@@ -232,7 +245,7 @@ func TestDecryptAction(t *testing.T) {
 
 			Convey("writes into it when running as root", func() {
 				geteuid = func() int { return 0 }
-				So(decryptAction([]string{path}, "us-east-1", outFile), ShouldBeNil)
+				So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile}), ShouldBeNil)
 				contents, err := os.ReadFile(outFile)
 				So(err, ShouldBeNil)
 				So(string(contents), ShouldEqual, string(fake.decrypted))
@@ -245,7 +258,7 @@ func TestDecryptAction(t *testing.T) {
 			defer backing.Close()
 			descriptorPath := fmt.Sprintf("/dev/fd/%d", backing.Fd())
 
-			So(decryptAction([]string{path}, "us-east-1", descriptorPath), ShouldBeNil)
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: descriptorPath}), ShouldBeNil)
 
 			contents, err := os.ReadFile(backing.Name())
 			So(err, ShouldBeNil)
@@ -253,7 +266,7 @@ func TestDecryptAction(t *testing.T) {
 		})
 
 		Convey("writes to a character device such as /dev/null", func() {
-			So(decryptAction([]string{path}, "us-east-1", os.DevNull), ShouldBeNil)
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: os.DevNull}), ShouldBeNil)
 			info, err := os.Stat(os.DevNull)
 			So(err, ShouldBeNil)
 			So(info.Mode().IsRegular(), ShouldBeFalse)
@@ -266,7 +279,7 @@ func TestDecryptAction(t *testing.T) {
 			So(os.Symlink(path, link), ShouldBeNil)
 
 			for _, target := range []string{path, link} {
-				err := decryptAction([]string{path}, "us-east-1", target)
+				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: target})
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldContainSubstring, "is the file being decrypted")
 			}
@@ -279,7 +292,7 @@ func TestDecryptAction(t *testing.T) {
 
 		Convey("returns a decryption failure and creates no output file", func() {
 			fake.decryptErr = fmt.Errorf("%s has %w", path, ejsonkms.ErrMissingPrivateKeyEnc)
-			err := decryptAction([]string{path}, "us-east-1", outFile)
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile})
 			So(errors.Is(err, ejsonkms.ErrMissingPrivateKeyEnc), ShouldBeTrue)
 			_, statErr := os.Stat(outFile)
 			So(os.IsNotExist(statErr), ShouldBeTrue)
@@ -463,7 +476,7 @@ func TestEnvAction(t *testing.T) {
 		// returns what it printed and its error.
 		env := func(decrypted string, quiet bool) (stdout string, err error) {
 			fake.decrypted = []byte(decrypted)
-			stdout = capturer.CaptureStdout(func() { err = envAction("secrets.ejson", "us-east-1", quiet) })
+			stdout = capturer.CaptureStdout(func() { err = envAction([]string{"secrets.ejson"}, envOptions{awsRegion: "us-east-1", quiet: quiet}) })
 			return stdout, err
 		}
 
@@ -499,10 +512,19 @@ func TestEnvAction(t *testing.T) {
 			So(out, ShouldBeEmpty)
 		})
 
+		Convey("requires a file name, before calling KMS", func() {
+			for _, args := range [][]string{nil, {""}} {
+				err := envAction(args, envOptions{})
+				So(err, ShouldNotBeNil)
+				So(err.Error(), ShouldEqual, "env needs the EJSON file to read, as in: ejsonkms env secrets.ejson")
+			}
+			So(fake.decryptCalls, ShouldBeEmpty)
+		})
+
 		Convey("returns a decryption failure and prints nothing", func() {
 			fake.decryptErr = fmt.Errorf("secrets.ejson has %w", ejsonkms.ErrMissingPrivateKeyEnc)
 			var err error
-			out := capturer.CaptureStdout(func() { err = envAction("secrets.ejson", "us-east-1", false) })
+			out := capturer.CaptureStdout(func() { err = envAction([]string{"secrets.ejson"}, envOptions{awsRegion: "us-east-1"}) })
 			So(errors.Is(err, ejsonkms.ErrMissingPrivateKeyEnc), ShouldBeTrue)
 			So(out, ShouldBeEmpty)
 		})

@@ -16,9 +16,14 @@ func fail(err error) {
 	os.Exit(1)
 }
 
-// keygenCommand is what the keygen command calls with its parsed flags. It
-// is a variable so that tests can check which flag sets which option.
-var keygenCommand = keygenAction
+// decryptCommand, keygenCommand and envCommand run the decrypt, keygen and env
+// commands once their flags are parsed. They are variables so that tests can
+// check which flag sets which option.
+var (
+	decryptCommand = decryptAction
+	keygenCommand  = keygenAction
+	envCommand     = envAction
+)
 
 func main() {
 	if err := newApp().Run(os.Args); err != nil {
@@ -61,7 +66,11 @@ func newApp() *cli.App {
 				},
 			},
 			Action: func(c *cli.Context) {
-				if err := decryptAction(c.Args(), c.String("aws-region"), c.String("o")); err != nil {
+				err := decryptCommand(c.Args(), decryptOptions{
+					awsRegion: c.String("aws-region"),
+					outFile:   c.String("o"),
+				})
+				if err != nil {
 					fmt.Fprintln(os.Stderr, "Decryption failed:", err)
 					os.Exit(1)
 				}
@@ -122,20 +131,11 @@ func newApp() *cli.App {
 				},
 			},
 			Action: func(c *cli.Context) {
-				var filename string
-
-				quiet := c.Bool("quiet")
-				awsRegion := c.String("aws-region")
-
-				if 1 <= len(c.Args()) {
-					filename = c.Args().Get(0)
-				}
-
-				if "" == filename {
-					fail(fmt.Errorf("no secrets.ejson filename passed"))
-				}
-
-				if err := envAction(filename, awsRegion, quiet); nil != err {
+				err := envCommand(c.Args(), envOptions{
+					awsRegion: c.String("aws-region"),
+					quiet:     c.Bool("quiet"),
+				})
+				if err != nil {
 					fail(err)
 				}
 			},

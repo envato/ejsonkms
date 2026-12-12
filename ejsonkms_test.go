@@ -79,8 +79,12 @@ func TestDecrypt(t *testing.T) {
 
 func TestDecryptWithoutPrivateKey(t *testing.T) {
 	Convey("Decrypt with no private key", t, func() {
+		mock, restore := setupMockKMS()
+		defer restore()
+
 		_, err := Decrypt("testdata/test_no_private_key.ejson", "us-east-1")
-		Convey("should fail", func() {
+		Convey("should fail before calling KMS", func() {
+			So(len(mock.decryptCalls), ShouldEqual, 0)
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldEqual, "testdata/test_no_private_key.ejson has no _private_key_enc field, so it cannot be decrypted with KMS; ejsonkms keygen creates files with this field")
 			So(errors.Is(err, ErrMissingPrivateKeyEnc), ShouldBeTrue)

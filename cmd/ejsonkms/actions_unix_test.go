@@ -21,7 +21,7 @@ func TestDecryptActionToNamedPipe(t *testing.T) {
 		So(syscall.Mkfifo(pipe, 0o600), ShouldBeNil)
 
 		Convey("refuses it without waiting for a reader", func() {
-			err := decryptAction([]string{path}, "us-east-1", pipe)
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: pipe})
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, pipe+" is not a regular file")
 		})
@@ -31,7 +31,7 @@ func TestDecryptActionToNamedPipe(t *testing.T) {
 			So(err, ShouldBeNil)
 			defer reader.Close()
 
-			err = decryptAction([]string{path}, "us-east-1", pipe)
+			err = decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: pipe})
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, pipe+" is not a regular file")
 

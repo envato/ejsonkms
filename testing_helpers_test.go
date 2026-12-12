@@ -15,6 +15,16 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 )
 
+// TestMain makes the KMS client fail in any test that has not replaced it
+// with setupMockKMS or useLocalKMS, so no test calls AWS with the developer's
+// credentials.
+func TestMain(m *testing.M) {
+	kmsClientFactory = func(context.Context, string) (kmsAPI, error) {
+		return nil, errors.New("test reached the real KMS client; use setupMockKMS or useLocalKMS")
+	}
+	os.Exit(m.Run())
+}
+
 // mockCiphertextPrefix marks ciphertext produced by the mock KMS, so that
 // ciphertext never equals the plaintext it encrypts.
 const mockCiphertextPrefix = "mock-kms-ciphertext:"

@@ -36,17 +36,29 @@ func encryptAction(args []string) error {
 	return nil
 }
 
-func decryptAction(args []string, awsRegion, outFile string) error {
+// decryptOptions are the settings for decryptAction, one field per decrypt
+// flag.
+type decryptOptions struct {
+	// awsRegion is the region of the KMS key. When empty, the region comes
+	// from the AWS environment variables and shared config.
+	awsRegion string
+	// outFile is the path to write the decrypted secrets to. When empty, they
+	// are written to stdout.
+	outFile string
+}
+
+func decryptAction(args []string, opts decryptOptions) error {
 	if len(args) != 1 {
 		return fmt.Errorf("exactly one file path must be given")
 	}
 	ejsonFilePath := args[0]
+	outFile := opts.outFile
 
 	if outFile != "" && sameFile(ejsonFilePath, outFile) {
 		return fmt.Errorf("%s is the file being decrypted; writing to it would replace the encrypted secrets with plaintext", outFile)
 	}
 
-	decrypted, err := decryptFile(ejsonFilePath, awsRegion)
+	decrypted, err := decryptFile(ejsonFilePath, opts.awsRegion)
 	if err != nil {
 		return err
 	}
@@ -265,13 +277,29 @@ func existingKeygenOutputError(outFile string) error {
 	return fmt.Errorf("%w: %s; replacing it deletes the secrets in it, so pass --force to replace it anyway", errOutputExists, outFile)
 }
 
-func envAction(ejsonFilePath, awsRegion string, quiet bool) error {
+// envOptions are the settings for envAction, one field per env flag.
+type envOptions struct {
+	// awsRegion is the region of the KMS key. When empty, the region comes
+	// from the AWS environment variables and shared config.
+	awsRegion string
+	// quiet leaves out the export keyword, printing name=value lines.
+	quiet bool
+}
+
+// envAction decrypts the EJSON file named by args[0] and prints its
+// environment section as shell variable assignments.
+func envAction(args []string, opts envOptions) error {
+	if len(args) < 1 || args[0] == "" {
+		return errors.New("env needs the EJSON file to read, as in: ejsonkms env secrets.ejson")
+	}
+	ejsonFilePath := args[0]
+
 	exportFunc := ejson2env.ExportEnv
-	if quiet {
+	if opts.quiet {
 		exportFunc = ejson2env.ExportQuiet
 	}
 
-	decrypted, err := decryptFile(ejsonFilePath, awsRegion)
+	decrypted, err := decryptFile(ejsonFilePath, opts.awsRegion)
 	if err != nil {
 		return err
 	}
