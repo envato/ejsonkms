@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/Shopify/ejson"
 	"github.com/Shopify/ejson2env/v2"
@@ -32,6 +33,10 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 	}
 	ejsonFilePath := args[0]
 
+	if outFile != "" && sameFile(ejsonFilePath, outFile) {
+		return fmt.Errorf("%s is the file being decrypted; writing to it would replace the encrypted secrets with plaintext", outFile)
+	}
+
 	decrypted, err := Decrypt(ejsonFilePath, awsRegion)
 	if err != nil {
 		return err
@@ -41,15 +46,57 @@ func DecryptAction(args []string, awsRegion, outFile string) error {
 		_, err = os.Stdout.Write(decrypted)
 		return err
 	}
-	// A new file is created readable only by its owner (0600); an existing
-	// file keeps its permissions.
-	target, err := os.OpenFile(outFile, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	return writeDecryptedOutput(outFile, decrypted)
+}
+
+// sameFile reports whether paths a and b both exist and name the same file,
+// even when one is a link to it or the two paths are written differently,
+// as with ./secrets.ejson and secrets.ejson.
+func sameFile(a, b string) bool {
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(aInfo, bInfo)
+}
+
+// writeDecryptedOutput writes decrypted secrets to outFile so that only its
+// owner can read them, whatever was at that path before. It writes a new
+// 0600 file beside outFile and renames it into place, so the secrets never
+// take on an existing file's permissions or follow a symlink planted at the
+// path. A path that exists but is not a regular file, such as /dev/stdout or
+// a pipe, is written to directly, since renaming over it would replace the
+// device or pipe itself instead of sending the output to it.
+func writeDecryptedOutput(outFile string, decrypted []byte) error {
+	if info, err := os.Stat(outFile); err == nil && !info.Mode().IsRegular() {
+		target, err := os.OpenFile(outFile, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, err = target.Write(decrypted)
+		if cerr := target.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+
+	temp, err := os.CreateTemp(filepath.Dir(outFile), ".ejsonkms-decrypt-*")
 	if err != nil {
 		return err
 	}
-	_, err = target.Write(decrypted)
-	if cerr := target.Close(); err == nil {
+	_, err = temp.Write(decrypted)
+	if cerr := temp.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(temp.Name(), outFile)
+	}
+	if err != nil {
+		_ = os.Remove(temp.Name())
 	}
 	return err
 }
