@@ -65,7 +65,7 @@ func newApp() *cli.App {
 				},
 				cli.BoolFlag{
 					Name:  "private",
-					Usage: "keep the -o file private: on Unix-like systems, create it readable only by its owner, and refuse a symlink, named pipe, another user's file, or a file others can access",
+					Usage: "keep the -o file readable only by you, on Unix-like systems; it refuses any file others could read or control (see the README)",
 				},
 				cli.StringFlag{
 					Name:   "aws-region",

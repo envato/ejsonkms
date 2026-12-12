@@ -126,3 +126,20 @@ func TestKeygenActionOutputReplacedDuringKMS(t *testing.T) {
 		})
 	})
 }
+
+func TestCheckDecryptOutputNewFileWithoutPrivateMode(t *testing.T) {
+	Convey("checkDecryptOutput on a file decrypt has just created whose mode is not 0600", t, func() {
+		path := filepath.Join(t.TempDir(), "decrypted.json")
+		target, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+		So(err, ShouldBeNil)
+		defer target.Close()
+		So(os.Chmod(path, 0o755), ShouldBeNil)
+
+		_, err = checkDecryptOutput(target, path, true)
+
+		Convey("says the filesystem does not keep Unix permissions, rather than asking for the file to be deleted", func() {
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldEqual, path+" was created with mode 0755 instead of 0600, so its filesystem does not keep Unix permissions; decrypt removed it, since --private cannot keep a file private there")
+		})
+	})
+}

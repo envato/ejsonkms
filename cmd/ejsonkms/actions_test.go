@@ -189,8 +189,6 @@ func TestDecryptAction(t *testing.T) {
 
 		Convey("with private, writes into an existing owner-only file in place", func() {
 			So(os.WriteFile(outFile, []byte(strings.Repeat("old contents\n", 400)), 0o600), ShouldBeNil)
-			link := filepath.Join(filepath.Dir(outFile), "hard-link.json")
-			So(os.Link(outFile, link), ShouldBeNil)
 			before, err := os.Stat(outFile)
 			So(err, ShouldBeNil)
 
@@ -203,9 +201,34 @@ func TestDecryptAction(t *testing.T) {
 			So(err, ShouldBeNil)
 			So(after.Mode().Perm(), ShouldEqual, os.FileMode(0o600))
 			So(os.SameFile(before, after), ShouldBeTrue)
-			linked, err := os.ReadFile(link)
-			So(err, ShouldBeNil)
-			So(string(linked), ShouldEqual, string(fake.decrypted))
+		})
+
+		Convey("with private, refuses a file with other hard links, leaving it unchanged", func() {
+			So(os.WriteFile(outFile, []byte("old contents\n"), 0o600), ShouldBeNil)
+			link := filepath.Join(t.TempDir(), "hard-link.json")
+			So(os.Link(outFile, link), ShouldBeNil)
+
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldEqual, outFile+" has other hard links (other names for the same file), which would also receive the secrets; delete it, then run decrypt again")
+			contents, readErr := os.ReadFile(link)
+			So(readErr, ShouldBeNil)
+			So(string(contents), ShouldEqual, "old contents\n")
+		})
+
+		Convey("with private, refuses before calling KMS when there is no -o file to check", func() {
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", private: true})
+			So(err.Error(), ShouldEqual, "--private has no effect without -o; to keep the decrypted secrets private, name the file with -o")
+
+			err = decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: "/dev/stdout", private: true})
+			So(err.Error(), ShouldEqual, "--private cannot check /dev/stdout, which is an open file descriptor rather than a file; name the file with -o instead")
+			So(fake.decryptCalls, ShouldBeEmpty)
+		})
+
+		Convey("refuses an -o value that starts with \"-\", before calling KMS", func() {
+			err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: "--private"})
+			So(err.Error(), ShouldEqual, `the -o value "--private" starts with "-", so it may be a flag; to write to a file with that name, use ./--private`)
+			So(fake.decryptCalls, ShouldBeEmpty)
 		})
 
 		Convey("with private, refuses an existing file its group or other users can access, leaving it unchanged", func() {
@@ -249,22 +272,26 @@ func TestDecryptAction(t *testing.T) {
 			original := geteuid
 			defer func() { geteuid = original }()
 
-			Convey("refuses to write into it", func() {
-				geteuid = func() int { return os.Geteuid() + 1 }
+			refused := func() {
 				err := decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true})
 				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldContainSubstring, outFile+" belongs to another user")
+				So(err.Error(), ShouldEqual, outFile+" belongs to another user; decrypt will not write secrets into a file someone else controls, even when run as root")
 				contents, readErr := os.ReadFile(outFile)
 				So(readErr, ShouldBeNil)
 				So(string(contents), ShouldEqual, existing)
+			}
+
+			Convey("refuses to write into it", func() {
+				geteuid = func() int { return os.Geteuid() + 1 }
+				refused()
 			})
 
-			Convey("writes into it when running as root", func() {
+			Convey("refuses to write into it even when running as root", func() {
+				if os.Geteuid() == 0 {
+					So(os.Chown(outFile, 1, -1), ShouldBeNil)
+				}
 				geteuid = func() int { return 0 }
-				So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: outFile, private: true}), ShouldBeNil)
-				contents, err := os.ReadFile(outFile)
-				So(err, ShouldBeNil)
-				So(string(contents), ShouldEqual, string(fake.decrypted))
+				refused()
 			})
 		})
 
@@ -429,6 +456,10 @@ func TestKeygenAction(t *testing.T) {
 				{
 					opts:    keygenOptions{kmsKeyID: "alias/test", force: true},
 					message: "--force has no effect without -o",
+				},
+				{
+					opts:    keygenOptions{kmsKeyID: "alias/test", outFile: "--force"},
+					message: `the -o value "--force" starts with "-", so it may be a flag`,
 				},
 			}
 			for _, c := range cases {
