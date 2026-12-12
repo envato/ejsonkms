@@ -4,8 +4,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -140,6 +142,45 @@ func TestCheckDecryptOutputNewFileWithoutPrivateMode(t *testing.T) {
 		Convey("says the filesystem does not keep Unix permissions, rather than asking for the file to be deleted", func() {
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldEqual, path+" was created with mode 0755 instead of 0600, so its filesystem does not keep Unix permissions; decrypt removed it, since --private cannot keep a file private there")
+		})
+	})
+}
+
+func TestDescriptorOutputAppends(t *testing.T) {
+	Convey("writing to a file descriptor path whose descriptor appends to a file", t, func() {
+		_, restore := setupFakeLibrary()
+		defer restore()
+
+		backingPath := filepath.Join(t.TempDir(), "secrets.ejson")
+		So(os.WriteFile(backingPath, []byte("existing secrets\n"), 0o600), ShouldBeNil)
+		backing, err := os.OpenFile(backingPath, os.O_WRONLY|os.O_APPEND, 0)
+		So(err, ShouldBeNil)
+		defer backing.Close()
+		descriptorPath := fmt.Sprintf("/dev/fd/%d", backing.Fd())
+
+		Convey("keygen adds to the file, without truncating it, and leaves the descriptor open", func() {
+			var err error
+			capturer.CaptureStdout(func() {
+				err = keygenAction(nil, keygenOptions{kmsKeyID: "alias/test", outFile: descriptorPath})
+			})
+			So(err, ShouldBeNil)
+			_, err = backing.WriteString("more\n")
+			So(err, ShouldBeNil)
+
+			contents, err := os.ReadFile(backingPath)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldStartWith, "existing secrets\n{")
+			So(string(contents), ShouldContainSubstring, `"_public_key"`)
+			So(string(contents), ShouldEndWith, "}\nmore\n")
+		})
+
+		Convey("decrypt adds to the file, without truncating it", func() {
+			path := writeEjsonFile(t, map[string]any{"_public_key": strings.Repeat("a", 64)})
+			So(decryptAction([]string{path}, decryptOptions{awsRegion: "us-east-1", outFile: descriptorPath}), ShouldBeNil)
+
+			contents, err := os.ReadFile(backingPath)
+			So(err, ShouldBeNil)
+			So(string(contents), ShouldStartWith, "existing secrets\n{")
 		})
 	})
 }

@@ -52,3 +52,14 @@ func fileLinks(info os.FileInfo) (links uint64, ok bool) {
 	}
 	return uint64(stat.Nlink), true
 }
+
+// duplicateDescriptor returns a new file for a duplicate of file descriptor
+// fd, named name. Writes to it share fd's offset and flags, and closing it
+// leaves fd open.
+func duplicateDescriptor(fd int, name string) (*os.File, error) {
+	dup, err := syscall.Dup(fd)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return os.NewFile(uintptr(dup), name), nil
+}

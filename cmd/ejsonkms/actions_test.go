@@ -582,6 +582,18 @@ func TestEnvAction(t *testing.T) {
 			return stdout, err
 		}
 
+		Convey("returns an error when writing the exports to stdout fails", func() {
+			fake.decrypted = []byte(`{"environment":{"my_secret":"secret123"}}`)
+			readOnly, err := os.Open(os.DevNull)
+			So(err, ShouldBeNil)
+			defer readOnly.Close()
+			original := os.Stdout
+			os.Stdout = readOnly
+			err = envAction([]string{"secrets.ejson"}, envOptions{awsRegion: "us-east-1"})
+			os.Stdout = original
+			So(err, ShouldNotBeNil)
+		})
+
 		Convey("says how to create a file with an encrypted private key when it has none", func() {
 			fake.decryptErr = fmt.Errorf("secrets.ejson: %w, so it cannot be decrypted with KMS", ejsonkms.ErrMissingPrivateKeyEnc)
 			stdout, err := env("", false)
