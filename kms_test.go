@@ -52,7 +52,7 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			mock.encryptErr = errors.New("boom")
 			_, err := encryptPrivateKeyWithKMS("k", "alias/test", "us-east-1")
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "unable to encrypt parameter: boom")
+			So(err.Error(), ShouldContainSubstring, "unable to encrypt private key: boom")
 			So(errors.Is(err, mock.encryptErr), ShouldBeTrue)
 		})
 
@@ -60,7 +60,7 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			mock.decryptErr = errors.New("boom")
 			_, err := decryptPrivateKeyWithKMS("YWJj", "us-east-1")
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "unable to decrypt parameter: boom")
+			So(err.Error(), ShouldContainSubstring, "unable to decrypt private key: boom")
 			So(errors.Is(err, mock.decryptErr), ShouldBeTrue)
 		})
 
@@ -81,14 +81,14 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			Convey("fails encrypt once the timeout passes", func() {
 				_, err := encryptPrivateKeyWithKMS("k", "alias/test", "us-east-1")
 				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldEqual, "unable to encrypt parameter: KMS call, including fetching AWS credentials, did not finish within 20ms: context deadline exceeded")
+				So(err.Error(), ShouldEqual, "unable to encrypt private key: KMS call, including fetching AWS credentials, did not finish within 20ms: context deadline exceeded")
 				So(errors.Is(err, context.DeadlineExceeded), ShouldBeTrue)
 			})
 
 			Convey("fails decrypt once the timeout passes", func() {
 				_, err := decryptPrivateKeyWithKMS("YWJj", "us-east-1")
 				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldEqual, "unable to decrypt parameter: KMS call, including fetching AWS credentials, did not finish within 20ms: context deadline exceeded")
+				So(err.Error(), ShouldEqual, "unable to decrypt private key: KMS call, including fetching AWS credentials, did not finish within 20ms: context deadline exceeded")
 				So(errors.Is(err, context.DeadlineExceeded), ShouldBeTrue)
 			})
 		})
@@ -97,6 +97,8 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			_, err := decryptPrivateKeyWithKMS("not base64!", "us-east-1")
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "unable to decode")
+			var corrupt base64.CorruptInputError
+			So(errors.As(err, &corrupt), ShouldBeTrue)
 			So(len(mock.decryptCalls), ShouldEqual, 0)
 		})
 	})
