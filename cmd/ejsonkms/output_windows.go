@@ -11,6 +11,15 @@ func openDecryptOutput(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
 }
 
+// oNoFollow is zero on Windows, which has no open flag that refuses a
+// symbolic link.
+const oNoFollow = 0
+
+// isSymlinkRefusal always reports false, since oNoFollow is zero on Windows.
+func isSymlinkRefusal(error) bool {
+	return false
+}
+
 // hasUnixPermissions is false on Windows, whose files have no Unix
 // permission bits to check.
 const hasUnixPermissions = false

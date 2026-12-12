@@ -211,10 +211,11 @@ func keygenAction(args []string, opts keygenOptions) error {
 	}
 
 	outFile := opts.outFile
+	direct := outFile != "" && writesDirectly(outFile)
 	// Refuse an existing output file before calling KMS, so a refusal
 	// generates no key. writeKeygenOutput also refuses a file created after
 	// this check.
-	if outFile != "" && !opts.force {
+	if outFile != "" && !direct && !opts.force {
 		if _, err := os.Lstat(outFile); err == nil {
 			return existingKeygenOutputError(outFile)
 		}
@@ -231,9 +232,12 @@ func keygenAction(args []string, opts keygenOptions) error {
 	}
 	ejsonFile = append(ejsonFile, '\n')
 
-	if outFile == "" {
+	switch {
+	case outFile == "":
 		_, err = os.Stdout.Write(ejsonFile)
-	} else {
+	case direct:
+		err = openAndWrite(outFile, os.O_WRONLY|os.O_TRUNC, 0, ejsonFile)
+	default:
 		err = writeKeygenOutput(outFile, ejsonFile, opts.force)
 	}
 	if err != nil {
@@ -249,15 +253,20 @@ func keygenAction(args []string, opts keygenOptions) error {
 
 // writeKeygenOutput writes a new EJSON file's contents to outFile. Unless
 // force is set, it refuses to replace an existing file, since the new file
-// holds only the new keys and the secrets in the old one would be lost.
+// holds only the new keys and the secrets in the old one would be lost. With
+// force, it refuses a symbolic link at outFile on Unix-like systems, rather
+// than replacing the contents of whatever the link points to.
 func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if force {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC | oNoFollow
 	}
 	target, err := os.OpenFile(outFile, flags, 0o666)
 	if errors.Is(err, fs.ErrExist) {
 		return existingKeygenOutputError(outFile)
+	}
+	if isSymlinkRefusal(err) {
+		return fmt.Errorf("%s is a symbolic link; keygen --force does not write through a link, so name the file it points to", outFile)
 	}
 	if err != nil {
 		return err
@@ -284,6 +293,17 @@ func writesToDescriptor(path string) bool {
 	return false
 }
 
+// writesDirectly reports whether path is a file descriptor path such as
+// /dev/stdout, or a character device such as /dev/null, which keygen writes
+// to directly without checking for an existing file.
+func writesDirectly(path string) bool {
+	if writesToDescriptor(path) {
+		return true
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // errOutputExists is the error keygenAction wraps when its output file
 // already exists and force is not set.
 var errOutputExists = errors.New("output file already exists")
@@ -306,6 +326,9 @@ type envOptions struct {
 func envAction(args []string, opts envOptions) error {
 	if len(args) < 1 || args[0] == "" {
 		return errors.New("env needs the EJSON file to read, as in: ejsonkms env secrets.ejson")
+	}
+	if len(args) > 1 {
+		return fmt.Errorf("env reads one EJSON file, but got %q; put any flags before the file name", args)
 	}
 	ejsonFilePath := args[0]
 

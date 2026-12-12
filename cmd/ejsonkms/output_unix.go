@@ -23,6 +23,15 @@ func openDecryptOutput(path string) (*os.File, error) {
 	return target, err
 }
 
+// oNoFollow is the open flag that refuses a symbolic link at the path.
+const oNoFollow = syscall.O_NOFOLLOW
+
+// isSymlinkRefusal reports whether err means an open failed because
+// oNoFollow met a symbolic link at the path.
+func isSymlinkRefusal(err error) bool {
+	return errors.Is(err, syscall.ELOOP)
+}
+
 // hasUnixPermissions is true where files have Unix permission bits, which
 // decrypt checks before writing secrets into an existing file.
 const hasUnixPermissions = true

@@ -424,6 +424,25 @@ func TestKeygenAction(t *testing.T) {
 			So(os.IsNotExist(statErr), ShouldBeTrue)
 		})
 
+		Convey("writes to a character device such as /dev/null without refusing it as an existing file", func() {
+			_, _, err := keygen(keygenOptions{kmsKeyID: "alias/test", outFile: os.DevNull})
+			So(err, ShouldBeNil)
+			So(fake.keygenCalls, ShouldHaveLength, 1)
+		})
+
+		Convey("writes through a file descriptor path that leads to a regular file", func() {
+			backing, err := os.Create(filepath.Join(t.TempDir(), "backing.ejson"))
+			So(err, ShouldBeNil)
+			defer backing.Close()
+
+			_, _, err = keygen(keygenOptions{kmsKeyID: "alias/test", outFile: fmt.Sprintf("/dev/fd/%d", backing.Fd())})
+			So(err, ShouldBeNil)
+
+			contents, err := os.ReadFile(backing.Name())
+			So(err, ShouldBeNil)
+			assertKeyFile(string(contents))
+		})
+
 		Convey("with an existing output file", func() {
 			existing := strings.Repeat("existing secrets\n", 300)
 			So(os.WriteFile(outFile, []byte(existing), 0o644), ShouldBeNil)
@@ -537,6 +556,13 @@ func TestEnvAction(t *testing.T) {
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "could not load environment from file")
 			So(out, ShouldBeEmpty)
+		})
+
+		Convey("refuses more than one file, before calling KMS", func() {
+			err := envAction([]string{"first.ejson", "second.ejson"}, envOptions{})
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldEqual, `env reads one EJSON file, but got ["first.ejson" "second.ejson"]; put any flags before the file name`)
+			So(fake.decryptCalls, ShouldBeEmpty)
 		})
 
 		Convey("requires a file name, before calling KMS", func() {
