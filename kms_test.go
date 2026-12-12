@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	. "github.com/smartystreets/goconvey/convey"
 )
@@ -81,16 +82,32 @@ func TestKMSPrivateKeyRoundTrip(t *testing.T) {
 			Convey("fails encrypt once the timeout passes", func() {
 				_, err := encryptPrivateKeyWithKMS("k", "alias/test", "us-east-1")
 				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldEqual, "unable to encrypt private key: KMS call, including fetching AWS credentials, did not finish within 20ms: context deadline exceeded")
+				So(err.Error(), ShouldEqual, "unable to encrypt private key: KMS did not respond within 20ms: context deadline exceeded")
 				So(errors.Is(err, context.DeadlineExceeded), ShouldBeTrue)
 			})
 
 			Convey("fails decrypt once the timeout passes", func() {
 				_, err := decryptPrivateKeyWithKMS("YWJj", "us-east-1")
 				So(err, ShouldNotBeNil)
-				So(err.Error(), ShouldEqual, "unable to decrypt private key: KMS call, including fetching AWS credentials, did not finish within 20ms: context deadline exceeded")
+				So(err.Error(), ShouldEqual, "unable to decrypt private key: KMS did not respond within 20ms: context deadline exceeded")
 				So(errors.Is(err, context.DeadlineExceeded), ShouldBeTrue)
 			})
+		})
+
+		Convey("time spent fetching credentials does not count against the KMS timeout", func() {
+			original := kmsTimeout
+			kmsTimeout = 20 * time.Millisecond
+			defer func() { kmsTimeout = original }()
+			mockFactory := kmsClientFactory
+			kmsClientFactory = func(ctx context.Context, awsRegion string) (kmsAPI, error) {
+				time.Sleep(50 * time.Millisecond)
+				return mockFactory(ctx, awsRegion)
+			}
+
+			enc, err := encryptPrivateKeyWithKMS("k", "alias/test", "us-east-1")
+			So(err, ShouldBeNil)
+			_, err = decryptPrivateKeyWithKMS(enc, "us-east-1")
+			So(err, ShouldBeNil)
 		})
 
 		Convey("invalid base64 ciphertext is rejected before calling KMS", func() {
@@ -163,5 +180,76 @@ func TestNewKmsClient(t *testing.T) {
 		if opts.BaseEndpoint == nil || *opts.BaseEndpoint != "http://awskms:8080" {
 			t.Errorf("BaseEndpoint = %v, want http://awskms:8080", opts.BaseEndpoint)
 		}
+	})
+}
+
+func TestConnectKMS(t *testing.T) {
+	Convey("connectKMS with a real KMS client", t, func() {
+		var retrieves int
+		var retrieve func(context.Context) (aws.Credentials, error)
+		original := kmsClientFactory
+		defer func() { kmsClientFactory = original }()
+		kmsClientFactory = func(_ context.Context, awsRegion string) (kmsAPI, error) {
+			provider := aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
+				retrieves++
+				return retrieve(ctx)
+			})
+			return kms.New(kms.Options{Region: awsRegion, Credentials: aws.NewCredentialsCache(provider)}), nil
+		}
+
+		Convey("fetches credentials into the client's cache, even when fetching takes longer than the KMS timeout", func() {
+			originalKMS := kmsTimeout
+			kmsTimeout = 20 * time.Millisecond
+			defer func() { kmsTimeout = originalKMS }()
+			retrieve = func(context.Context) (aws.Credentials, error) {
+				time.Sleep(50 * time.Millisecond)
+				return aws.Credentials{AccessKeyID: "id", SecretAccessKey: "secret"}, nil
+			}
+
+			client, err := connectKMS("us-east-1")
+			So(err, ShouldBeNil)
+			So(retrieves, ShouldEqual, 1)
+
+			_, err = client.(*kms.Client).Options().Credentials.Retrieve(context.Background())
+			So(err, ShouldBeNil)
+			So(retrieves, ShouldEqual, 1)
+		})
+
+		Convey("reports a failure to fetch credentials", func() {
+			failure := errors.New("no credentials")
+			retrieve = func(context.Context) (aws.Credentials, error) { return aws.Credentials{}, failure }
+
+			_, err := connectKMS("us-east-1")
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldStartWith, "unable to fetch AWS credentials: ")
+			So(errors.Is(err, failure), ShouldBeTrue)
+		})
+
+		Convey("gives up once fetching credentials passes its own timeout", func() {
+			originalCredentials := credentialsTimeout
+			credentialsTimeout = 20 * time.Millisecond
+			defer func() { credentialsTimeout = originalCredentials }()
+			release := make(chan struct{})
+			defer close(release)
+			retrieve = func(context.Context) (aws.Credentials, error) {
+				<-release
+				return aws.Credentials{}, errors.New("released")
+			}
+
+			_, err := connectKMS("us-east-1")
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldStartWith, "unable to fetch AWS credentials: did not finish within 20ms: ")
+			So(errors.Is(err, context.DeadlineExceeded), ShouldBeTrue)
+		})
+	})
+}
+
+func TestPlainDuration(t *testing.T) {
+	Convey("plainDuration", t, func() {
+		So(plainDuration(2*time.Minute), ShouldEqual, "2 minutes")
+		So(plainDuration(time.Minute), ShouldEqual, "1 minute")
+		So(plainDuration(30*time.Second), ShouldEqual, "30 seconds")
+		So(plainDuration(90*time.Second), ShouldEqual, "90 seconds")
+		So(plainDuration(20*time.Millisecond), ShouldEqual, "20ms")
 	})
 }
