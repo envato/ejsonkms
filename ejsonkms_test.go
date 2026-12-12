@@ -116,6 +116,18 @@ func TestDecryptFailures(t *testing.T) {
 			So(mock.decryptCalls, ShouldBeEmpty)
 		})
 
+		Convey("says a file of valid JSON in the wrong shape is not an EJSON file, before calling KMS", func() {
+			for _, contents := range []string{`[]`, `{"_private_key_enc": 5}`} {
+				path := filepath.Join(t.TempDir(), "secrets.ejson")
+				So(os.WriteFile(path, []byte(contents), 0o600), ShouldBeNil)
+				_, err := Decrypt(path, "us-east-1")
+				So(err.Error(), ShouldEqual, path+": not an EJSON file: it must be a JSON object whose _public_key and _private_key_enc fields are strings")
+				var typeErr *json.UnmarshalTypeError
+				So(errors.As(err, &typeErr), ShouldBeTrue)
+			}
+			So(mock.decryptCalls, ShouldBeEmpty)
+		})
+
 		Convey("names the file when KMS fails", func() {
 			pub, privEnc := mockWrappedKeypair(t)
 			path := writeEncryptedEjsonFile(t, pub, privEnc, map[string]string{"my_secret": "secret123"})

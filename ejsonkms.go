@@ -103,6 +103,10 @@ func extractPrivateKeyEnc(data []byte) (string, error) {
 	var ejsonKmsKeys EjsonKmsKeys
 
 	if err := json.Unmarshal(data, &ejsonKmsKeys); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return "", notEjsonError{err}
+		}
 		return "", fmt.Errorf("not valid JSON: %w", err)
 	}
 
@@ -111,4 +115,19 @@ func extractPrivateKeyEnc(data []byte) (string, error) {
 	}
 
 	return ejsonKmsKeys.PrivateKeyEnc, nil
+}
+
+// notEjsonError is the error for JSON that is valid but not shaped like an
+// EJSON file. Its message leaves out the Go type names in the error it
+// wraps.
+type notEjsonError struct {
+	err error
+}
+
+func (e notEjsonError) Error() string {
+	return "not an EJSON file: it must be a JSON object whose _public_key and _private_key_enc fields are strings"
+}
+
+func (e notEjsonError) Unwrap() error {
+	return e.err
 }

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Shopify/ejson"
@@ -151,7 +153,7 @@ var geteuid = os.Geteuid
 // refused and removed.
 func writeDecryptedOutput(outFile string, decrypted []byte, private bool) error {
 	if writesToDescriptor(outFile) {
-		return openAndWrite(outFile, os.O_WRONLY|os.O_TRUNC, 0, decrypted)
+		return writeToDescriptor(outFile, decrypted)
 	}
 	if !private {
 		return openAndWrite(outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666, decrypted)
@@ -298,7 +300,7 @@ func keygenAction(args []string, opts keygenOptions) error {
 	case outFile == "":
 		_, err = os.Stdout.Write(ejsonFile)
 	case descriptor:
-		err = openAndWrite(outFile, os.O_WRONLY|os.O_TRUNC, 0, ejsonFile)
+		err = writeToDescriptor(outFile, ejsonFile)
 	default:
 		err = writeKeygenOutput(outFile, ejsonFile, opts.force)
 	}
@@ -343,15 +345,45 @@ func writeKeygenOutput(outFile string, contents []byte, force bool) error {
 // file on disk. The descriptor itself may lead to a regular file, as when
 // stdout is redirected to one.
 func writesToDescriptor(path string) bool {
-	if path == "/dev/stdout" || path == "/dev/stderr" {
-		return true
+	_, ok := descriptorNumber(path)
+	return ok
+}
+
+// descriptorNumber returns the number of the file descriptor path stands
+// for, if writesToDescriptor accepts it: 1 for /dev/stdout, 2 for
+// /dev/stderr, and N for /dev/fd/N or /proc/self/fd/N.
+func descriptorNumber(path string) (fd int, ok bool) {
+	switch path {
+	case "/dev/stdout":
+		return 1, true
+	case "/dev/stderr":
+		return 2, true
 	}
 	for _, prefix := range []string{"/dev/fd/", "/proc/self/fd/"} {
-		if number, ok := strings.CutPrefix(path, prefix); ok {
-			return isDigits(number)
+		if number, found := strings.CutPrefix(path, prefix); found && isDigits(number) {
+			fd, err := strconv.Atoi(number)
+			return fd, err == nil
 		}
 	}
-	return false
+	return 0, false
+}
+
+// writeToDescriptor writes contents to the open file descriptor that path
+// stands for, through a duplicate of it. The write goes where the descriptor
+// already points, at its current offset. If the descriptor was opened to
+// append, as with ">> file", the write appends, and the file is never
+// truncated.
+func writeToDescriptor(path string, contents []byte) error {
+	fd, _ := descriptorNumber(path)
+	target, err := duplicateDescriptor(fd, path)
+	if err != nil {
+		return err
+	}
+	_, err = target.Write(contents)
+	if cerr := target.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // isDigits reports whether s is made only of the digits 0 to 9, with at
@@ -448,6 +480,24 @@ func envAction(args []string, opts envOptions) error {
 		return fmt.Errorf("unable to read the environment section: %w", err)
 	}
 
-	exportFunc(os.Stdout, envValues)
-	return nil
+	stdout := &errorRecordingWriter{w: os.Stdout}
+	exportFunc(stdout, envValues)
+	return stdout.err
+}
+
+// errorRecordingWriter passes writes to w and keeps the first error, for
+// writers such as ejson2env's export functions that do not return one. Once
+// a write fails, later writes are dropped.
+type errorRecordingWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (e *errorRecordingWriter) Write(p []byte) (int, error) {
+	if e.err != nil {
+		return 0, e.err
+	}
+	n, err := e.w.Write(p)
+	e.err = err
+	return n, err
 }

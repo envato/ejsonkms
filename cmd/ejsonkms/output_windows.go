@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 )
@@ -36,4 +37,10 @@ func fileOwner(os.FileInfo) (uid int, ok bool) {
 // Windows.
 func fileLinks(os.FileInfo) (links uint64, ok bool) {
 	return 0, false
+}
+
+// duplicateDescriptor refuses: Windows has no file descriptor paths such as
+// /dev/stdout to write through.
+func duplicateDescriptor(_ int, name string) (*os.File, error) {
+	return nil, fmt.Errorf("%s: file descriptor paths are not supported on Windows", name)
 }
